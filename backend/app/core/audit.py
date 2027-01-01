@@ -3,11 +3,15 @@ describe, so an action is never logged without happening or vice versa."""
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol
 
 from sqlalchemy.orm import Session
 
-from app.models import AuditLog, User
+from app.core.models import AuditLog
+
+
+class Actor(Protocol):
+    id: int
 
 
 def _jsonable(value: Any) -> Any:
@@ -33,7 +37,7 @@ def record(
     action: str,
     entity_type: str,
     entity_id: int | None,
-    user: User | None = None,
+    user: Actor | None = None,
     actor: str | None = None,
     details: dict | None = None,
     ip_address: str | None = None,

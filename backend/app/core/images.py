@@ -1,4 +1,4 @@
-"""Validating images that arrive as data URLs (drawn signatures, the shop logo).
+"""Validating images that arrive as data URLs (the store logo).
 
 Images are decoded with Pillow and re-encoded as fresh PNGs, so whatever was uploaded is
 never stored or served as-is.
@@ -54,12 +54,3 @@ def clean_png(
     out = io.BytesIO()
     img.save(out, format="PNG", optimize=True)
     return out.getvalue()
-
-
-def has_ink(png: bytes, *, min_dark_pixels: int = 150) -> bool:
-    """A drawn signature should contain some strokes, not be a blank canvas."""
-    from PIL import Image
-
-    img = Image.open(io.BytesIO(png)).convert("L")
-    hist = img.histogram()
-    return sum(hist[:160]) >= min_dark_pixels

@@ -51,6 +51,12 @@ export function useAuth() {
   return useContext(AuthContext);
 }
 
+/** Hides what a role can't use. The API refuses it too; this is only for a tidy screen. */
+export function useCan() {
+  const { user } = useAuth();
+  return (permission: string) => user?.permissions.includes(permission) ?? false;
+}
+
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();

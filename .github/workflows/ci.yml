@@ -55,9 +55,10 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run build
+      - run: npm test
 
   # Builds the production Lambda image and runs it under AWS's Lambda runtime emulator:
-  # migrations, go-live checks (database, storage, PDF fonts), login, and a PDF download,
+  # migrations, go-live checks (database, storage, PDF fonts), a paid order, and a PDF download,
   # all through real Lambda event payloads.
   lambda-image:
     runs-on: ubuntu-24.04

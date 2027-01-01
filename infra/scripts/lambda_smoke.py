@@ -5,7 +5,8 @@ CI starts the image with the emulator (see .github/workflows/ci.yml), then runs:
     python infra/scripts/lambda_smoke.py http://127.0.0.1:9000 cf-test-secret
 
 It drives the app exactly as Lambda would: direct task invocations and Function URL
-(payload v2) events, including cookies, CSRF, the origin secret, and a binary PDF response.
+(payload v2) events, including cookies, CSRF, the
+origin secret, a whole order from checkout to shipping, a queue message, and a PDF.
 Standard library only.
 """
 
@@ -102,43 +103,61 @@ check("create_admin", r.get("ok") is True, r)
 
 check("direct call without origin secret is refused", http("GET", "/api/health", secret=None)[0] == 403)
 check("health", http("GET", "/api/health")[0] == 200)
-s, _, b = http("GET", "/api/public/business")
-check("public site data", s == 200 and json.loads(b)["name"] == "Ridgeline Auto Repair")
+s, _, b = http("GET", "/api/public/store")
+check("public store data", s == 200 and "name" in json.loads(b))
 
 s, _, b = http(
     "POST", "/api/auth/login", {"email": "owner@example.com", "password": "smoke-test-password"}
 )
 check("login sets session + csrf cookies", s == 200 and {"shop_session", "shop_csrf"} <= set(cookies))
 
-s, _, b = http(
-    "POST",
-    "/api/customers",
-    {
-        "first_name": "Smoke",
-        "last_name": "Test",
-        "phone": "5550100100",
-        "vehicle": {"year": 2018, "make": "Honda", "model": "Accord"},
-    },
-)
-check("create customer", s == 201, b[:200])
-cust = json.loads(b)
+part = {
+    "name": "Smoke test brake pads",
+    "status": "active",
+    "price_cents": 5000,
+    "weight_oz": 32,
+    "fitments": [{"year_from": 2015, "year_to": 2018, "make": "Honda", "model": "Civic"}],
+}
+s, _, b = http("POST", "/api/parts", part)
+check("create part", s == 201, b[:200])
+part = json.loads(b)
+line = {"part_id": part["id"], "quantity": 3, "unit_cost_cents": 2000}
+check("receive stock", http("POST", "/api/stock/receive", {"lines": [line]})[0] == 204)
 
-s, _, b = http(
-    "POST",
-    "/api/invoices",
-    {
-        "customer_id": cust["id"],
-        "vehicle_id": cust["vehicles"][0]["id"],
-        "items": [{"kind": "labor", "description": "Brake inspection", "quantity": "1"}],
-    },
-)
-check("create invoice", s == 201, b[:200])
-inv = json.loads(b)
+s, h, b = http("GET", f"/parts/{part['slug']}")
+check("product page", s == 200 and b"Smoke test brake pads" in b and "text/html" in h["content-type"])
 
-s, h, b = http("GET", f"/api/invoices/{inv['id']}/pdf")
+items = [{"part_id": part["id"], "quantity": 1}]
+s, _, b = http("POST", "/api/public/cart/quote", {"items": items, "method": "ship", "state": "TX"})
+check("cart quote", s == 200, b[:200])
+order = {
+    "items": items,
+    "method": "ship",
+    "name": "Smoke Test",
+    "email": "smoke@example.com",
+    "phone": "555-010-0100",
+    "address": {"line1": "5 Oak Ave", "city": "Dallas", "state": "TX", "postal_code": "75201"},
+    "expected_total_cents": json.loads(b)["total_cents"],
+    "idempotency_key": "smoke-test-order-0001",
+}
+s, _, b = http("POST", "/api/public/checkout", order)
+check("checkout", s == 201, b[:200])
+out = json.loads(b)
+session = out["pay_url"].rsplit("/", 1)[1]
+token = out["order_url"].rsplit("/", 1)[1]
+check("pretend payment", http("POST", f"/api/public/demo-pay/{session}", {"paid": True})[0] == 204)
+s, _, b = http("GET", f"/api/public/orders/{token}")
+check("order is paid", s == 200 and json.loads(b)["status"] == "processing", b[:200])
+
+s, h, b = http("GET", f"/api/public/orders/{token}/receipt.pdf")
 check(
-    "invoice PDF through Lambda",
+    "receipt PDF through Lambda",
     s == 200 and h.get("content-type") == "application/pdf" and b.startswith(b"%PDF"),
     f"{len(b)} bytes",
 )
+
+record = {"messageId": "m1", "eventSource": "aws:sqs", "body": json.dumps({"kind": "nonsense"})}
+r = invoke({"Records": [record]})
+check("a bad queue message goes back to the queue", r == {"batchItemFailures": [{"itemIdentifier": "m1"}]}, r)
+check("hourly upkeep", invoke({"task": "hourly"}).get("ok") is True)
 print("Lambda image smoke test passed.")

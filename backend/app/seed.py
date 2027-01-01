@@ -1,627 +1,244 @@
-"""Placeholder shop details and demo data for development.
+"""Starter categories for a new store, and demo data for development."""
 
-Everything here is fictional: the shop name, address, and 555-01xx phone numbers are
-placeholders to replace in Settings. Run with `uv run python -m app.tasks seed-demo`.
-The demo walks one repair through the whole workflow so every screen has something on it.
-"""
-
-from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+import io
+import random
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
 
+from app.container import wire
+from app.core.schemas import slugify
 from app.core.security import hash_password
-from app.db import get_engine
-from app.models import (
-    Appointment,
-    Customer,
-    Expense,
-    MaintenanceReminder,
-    Part,
-    Service,
-    User,
-    Vehicle,
-    Vendor,
-)
-from app.schemas.common import digits_only
-from app.schemas.documents import (
-    DecisionIn,
-    EstimateCreate,
-    InvoiceFromWorkOrder,
-    LineItemIn,
-    PaymentIn,
-    WorkOrderCreate,
-)
-from app.services import history, inspections, workflow
-from app.services.business import get_business
+from app.db import session_scope
+from app.modules.catalog.models import Category, Part
+from app.modules.catalog.schemas import PartIn
+from app.modules.catalog.service import PartEditor
+from app.modules.identity.models import User
+from app.modules.inventory.models import Vendor
+from app.modules.inventory.public import Inventory, Receipt
+from app.modules.orders.checkout import Buyer, CartLine, CartPricer, PlaceOrder
+from app.modules.orders.fulfillment import Fulfillment
+from app.modules.orders.models import Order
+from app.modules.payments.models import Payment
+from app.modules.payments.public import Payments
+from app.modules.store.public import get_store
 
-DEMO_EMAIL = "demo@example.com"
-DEMO_PASSWORD = "demo-password-123"  # noqa: S105 - development only; seed-demo refuses to run in production
-
-PLACEHOLDER_SHOP = {
-    "name": "Ridgeline Auto Repair",
-    "phone": "(555) 010-0142",
-    "email": "service@example.com",
-    "website": None,
-    "address_line1": "100 Sample Road",
-    "city": "Anytown",
-    "state": "NY",
-    "postal_code": "12345",
-    "service_area": "Anytown and surrounding communities within about 20 miles.",
-    "hours": {
-        "mon": {"open": "08:00", "close": "17:30"},
-        "tue": {"open": "08:00", "close": "17:30"},
-        "wed": {"open": "08:00", "close": "17:30"},
-        "thu": {"open": "08:00", "close": "17:30"},
-        "fri": {"open": "08:00", "close": "17:30"},
-        "sat": {"open": "09:00", "close": "13:00"},
-        "sun": None,
-    },
-    "about_text": (
-        "PLACEHOLDER: A one-bay independent shop run by a single experienced mechanic. "
-        "You talk directly to the person working on your car, get a written estimate before "
-        "any work starts, and see photos of what was found. Replace this with the real story."
-    ),
-    "certifications": "PLACEHOLDER: list ASE certifications and years of experience here.",
-    "offers_towing": False,
-    "financing_info": None,
-    "tax_rate": Decimal("8.0000"),
-    "tax_labor": False,
-    "tax_parts": True,
-    "tax_fees": False,
-    "default_labor_rate_cents": 12000,
-    "default_parts_markup_pct": Decimal("40.00"),
-    "invoice_due_days": 0,
-    "estimate_valid_days": 30,
-    "invoice_footer": "Thank you for your business. PLACEHOLDER warranty terms go here.",
-}
-
-SERVICES = [
-    (
-        "Oil Changes",
-        "Maintenance",
-        "Conventional, blend, and full synthetic oil with filter.",
-        4995,
-    ),
-    (
-        "Brake Service",
-        "Brakes",
-        "Inspection, pad replacement, fluid flush, and caliper service.",
-        None,
-    ),
-    ("Brake Replacement", "Brakes", "Pads, rotors, and hardware for one axle or both.", None),
-    ("Tires", "Tires & Wheels", "Mounting, balancing, rotation, and flat repair.", None),
-    ("Wheel Alignment", "Tires & Wheels", "Alignment check and adjustment to spec.", None),
-    (
-        "Battery Replacement",
-        "Electrical",
-        "Battery testing, replacement, and terminal service.",
-        None,
-    ),
-    ("Diagnostics", "Diagnostics", "Check-engine light and drivability diagnosis.", None),
-    ("Engine Repair", "Engine", "Gaskets, timing components, and engine performance repair.", None),
-    ("Transmission Service", "Drivetrain", "Fluid service and transmission diagnosis.", None),
-    ("Cooling System", "Engine", "Radiators, water pumps, thermostats, and hoses.", None),
-    ("Suspension", "Steering & Suspension", "Shocks, struts, control arms, and bushings.", None),
-    ("Steering", "Steering & Suspension", "Tie rods, racks, and power steering repair.", None),
-    ("Electrical", "Electrical", "Starting, charging, lighting, and wiring repair.", None),
-    ("AC / Heating", "Climate", "AC recharge, leak diagnosis, and heater repair.", None),
-    (
-        "Preventative Maintenance",
-        "Maintenance",
-        "Factory-schedule maintenance and fluid services.",
-        None,
-    ),
-    ("Inspection", "Maintenance", "Pre-purchase and general vehicle inspections.", None),
-    ("Other Repairs", "General", "Not listed? Call and ask.", None),
-]
-
-
-def _customer(db, first, last, phone, email, **kw) -> Customer:
-    c = Customer(
-        first_name=first,
-        last_name=last,
-        phone=phone,
-        phone_digits=digits_only(phone),
-        email=email,
-        **kw,
-    )
-    db.add(c)
-    db.flush()
-    return c
-
-
-def _vehicle(db, customer, **kw) -> Vehicle:
-    v = Vehicle(customer_id=customer.id, **kw)
-    db.add(v)
-    db.flush()
-    return v
-
-
-def _apply_shop_profile(db: Session) -> None:
-    business = get_business(db)
-    for k, v in PLACEHOLDER_SHOP.items():
-        setattr(business, k, v)
-    if db.scalar(select(func.count()).select_from(Service)):
-        return
-    for i, (name, cat, desc, price) in enumerate(SERVICES):
-        slug = name.lower().replace(" / ", "-").replace(" ", "-")
-        db.add(
-            Service(
-                name=name,
-                slug=slug,
-                category=cat,
-                description=desc,
-                starting_price_cents=price,
-                sort_order=i,
-            )
-        )
+CATEGORIES = (
+    "Brakes", "Engine", "Filters", "Cooling", "Electrical", "Lighting", "Suspension", "Steering",
+    "Transmission", "Exhaust", "Body and Mirrors", "Wheels and Tires", "Interior", "Fluids",
+)  # fmt: skip
 
 
 def setup_shop() -> dict:
-    """Load the placeholder shop profile and the standard services list into a fresh
-    database, so the public site isn't empty on day one. Safe in production: it adds no
-    customers and no logins, and refuses once the shop has been set up."""
-    with Session(get_engine()) as db:
-        business = get_business(db)
-        if business.name != "My Auto Repair" or db.scalar(
-            select(func.count()).select_from(Service)
-        ):
-            return {"ok": False, "error": "The shop is already set up; nothing changed."}
-        _apply_shop_profile(db)
-        db.commit()
-        return {"ok": True, "task": "setup_shop", "services": len(SERVICES)}
+    """Safe to run more than once. Everything here can be edited in the dashboard."""
+    added = 0
+    with session_scope() as db:
+        get_store(db)
+        have = set(db.scalars(select(Category.slug)))
+        for n, name in enumerate(CATEGORIES):
+            if slugify(name) not in have:
+                db.add(Category(name=name, slug=slugify(name), position=n))
+                added += 1
+    return {"ok": True, "categories_added": added}
+
+
+# name, brand, number, cross, category, condition, grade, price, compare, core, cost, qty, lb, fits
+DEMO = [
+    ("Front Ceramic Brake Pads", "Brembo", "P28078N", "45022-TBA-A00, D1578", "Brakes", "new", None, 5499, 6899, 0, 2850, 14, 4.5, "2016-2021 Honda Civic; 2019-2022 Honda Insight"),
+    ("Front Brake Rotor", "Centric", "120.40091", "45251-TBA-A00", "Brakes", "new", None, 4875, None, 0, 2410, 18, 17, "2016-2021 Honda Civic"),
+    ("Remanufactured Brake Caliper, Front Left", "Cardone", "18-B5405", "47750-0C010", "Brakes", "refurbished", None, 8900, None, 4500, 4200, 5, 11, "2007-2021 Toyota Tundra"),
+    ("Alternator 150A", "Denso", "210-1191", "27060-0V210, 27060-36010", "Electrical", "refurbished", None, 18995, 23900, 5000, 9800, 6, 13, "2012-2017 Toyota Camry (2.5L); 2013-2018 Toyota RAV4 (2.5L)"),
+    ("AGM Battery, Group 35", "Odyssey", "35-PC1400T", "", "Electrical", "new", None, 28900, None, 2200, 19800, 4, 52, "2013-2018 Subaru Forester; 2015-2019 Subaru Outback"),
+    ("Oil Filter", "Bosch", "3330", "15400-PLM-A02, PH7317", "Filters", "new", None, 849, None, 0, 320, 85, 0.8, "2001-2021 Honda Civic; 2003-2022 Honda Accord; 2002-2022 Honda CR-V"),
+    ("Engine Air Filter", "K&N", "33-5044", "17220-5AA-A00", "Filters", "new", None, 5999, None, 0, 3600, 9, 1.2, "2016-2021 Honda Civic (1.5L)"),
+    ("Cabin Air Filter", "Fram", "CF10134", "80292-SDA-A01", "Filters", "new", None, 1695, None, 0, 640, 32, 0.6, "2006-2021 Honda Civic; 2003-2017 Honda Accord; 2007-2016 Honda CR-V"),
+    ("Headlight Assembly, Right (LED)", "OEM", "33100-TBA-A11", "", "Lighting", "used", "A", 21500, 42000, 0, 9500, 1, 9, "2016-2018 Honda Civic"),
+    ("Tail Light, Left", "OEM", "81561-06640", "", "Lighting", "used", "B", 7800, None, 0, 2500, 2, 6, "2015-2017 Toyota Camry"),
+    ("Side Mirror, Left, Heated", "OEM", "FL3Z-17683-AA", "", "Body and Mirrors", "used", "A", 14500, None, 0, 5200, 1, 8, "2015-2020 Ford F-150"),
+    ("Front Bumper Cover", "OEM", "52119-06973", "", "Body and Mirrors", "used", "B", 18500, None, 0, 6000, 1, 24, "2015-2017 Toyota Camry"),
+    ("Radiator", "Spectra Premium", "CU13394", "19010-5A2-A01", "Cooling", "new", None, 15900, None, 0, 8800, 3, 15, "2013-2017 Honda Accord (2.4L)"),
+    ("Water Pump", "Aisin", "WPT-190", "16100-39466", "Cooling", "new", None, 8450, 9900, 0, 4700, 7, 5, "2007-2017 Toyota Camry (3.5L); 2008-2018 Toyota Highlander (3.5L)"),
+    ("Front Strut Assembly, Left", "KYB", "SR4535", "51621-TBA-A01", "Suspension", "new", None, 16800, None, 0, 9900, 4, 21, "2016-2021 Honda Civic"),
+    ("Front Lower Control Arm, Right", "Moog", "RK622754", "", "Suspension", "new", None, 9700, None, 0, 5100, 0, 9, "2012-2018 Ford Focus"),
+    ("Iridium Spark Plug", "NGK", "97506", "ILZKR7B11, 12290-R48-H01", "Engine", "new", None, 1249, None, 0, 690, 64, 0.2, "2012-2015 Honda Civic (1.8L); 2013-2017 Honda Accord (2.4L)"),
+    ("2.0L Engine Assembly, 62k miles", "OEM", "K20C2", "", "Engine", "used", "A", 165000, None, 0, 82000, 1, 310, "2016-2021 Honda Civic (2.0L)"),
+    ("18 in Alloy Wheel", "OEM", "42700-TBA-L92", "", "Wheels and Tires", "used", "B", 13500, None, 0, 5500, 4, 26, "2016-2021 Honda Civic"),
+    ("Full Synthetic 5W-30, 5 qt", "Mobil 1", "120764", "", "Fluids", "new", None, 2899, None, 0, 2050, 24, 10, ""),
+]  # fmt: skip
+TINTS = [(52, 66, 78), (84, 74, 64), (64, 78, 70), (70, 66, 84), (92, 70, 62)]
+
+
+def _photo(category: str, n: int) -> bytes:
+    """A plain labeled placeholder, so the demo looks like a store without using anyone's
+    photographs."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    from app.documents.render import HERE
+
+    tint = TINTS[n % len(TINTS)]
+    img = Image.new("RGB", (1200, 900), (236, 234, 229))
+    d = ImageDraw.Draw(img)
+    cx, cy = 600, 420
+    if category in ("Brakes", "Wheels and Tires"):
+        d.ellipse((cx - 290, cy - 290, cx + 290, cy + 290), fill=tint)
+        d.ellipse((cx - 130, cy - 130, cx + 130, cy + 130), fill=(236, 234, 229))
+        d.ellipse((cx - 90, cy - 90, cx + 90, cy + 90), fill=tint)
+    elif category in ("Filters", "Fluids", "Electrical"):
+        d.rounded_rectangle((cx - 230, cy - 270, cx + 230, cy + 270), 40, fill=tint)
+        for y in range(cy - 190, cy + 230, 60):
+            d.line((cx - 180, y, cx + 180, y), fill=(236, 234, 229), width=10)
+    else:
+        d.polygon(
+            [
+                (cx - 330, cy + 210),
+                (cx - 250, cy - 200),
+                (cx + 220, cy - 250),
+                (cx + 340, cy + 120),
+            ],
+            fill=tint,
+        )
+    try:
+        font = ImageFont.truetype(
+            str(HERE / "fonts" / "barlow-condensed-latin-600-normal.woff2"), 54
+        )
+    except OSError:
+        font = ImageFont.load_default(54)
+    d.text((cx, 810), "Demo photo", fill=(120, 116, 108), font=font, anchor="mm")
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=88)
+    return out.getvalue()
+
+
+def _demo_parts(db, user) -> None:
+    from app.modules.catalog.domain import parse_fits
+
+    vendor = Vendor(name="Metro Parts Supply", phone="555-0142", email="orders@example.com")
+    salvage = Vendor(name="Riverside Auto Salvage", phone="555-0177")
+    db.add_all([vendor, salvage])
+    db.flush()
+    categories = {c.name: c.id for c in db.scalars(select(Category))}
+    editor, inventory = PartEditor(db), Inventory(db)
+    for n, row in enumerate(DEMO):
+        (
+            name,
+            brand,
+            number,
+            cross,
+            category,
+            condition,
+            grade,
+            price,
+            was,
+            core,
+            cost,
+            qty,
+            lb,
+            fits,
+        ) = row
+        used = condition == "used"
+        part = editor.create(
+            PartIn(
+                name=name, brand=brand, part_number=number,
+                cross_numbers=[x.strip() for x in cross.split(",") if x.strip()],
+                category_id=categories[category], condition=condition, grade=grade,
+                condition_note="Light shelf wear. Tested before removal." if used else None,
+                description=f"{name} by {brand}. Check the vehicle list below or enter your VIN to be sure it fits.",
+                status="active", price_cents=price, compare_at_cents=was, core_charge_cents=core,
+                weight_oz=round(lb * 16), length_in=14, width_in=10, height_in=8,
+                pickup_only=lb > 150, universal=not fits, warranty_months=3 if used else 12,
+                vendor_id=(salvage if used else vendor).id,
+                fitments=[f.__dict__ for f in parse_fits(fits)], bin=f"{'ABCD'[n % 4]}-{n + 1:02d}",
+                reorder_at=None if used else 4,
+            ),
+            user,
+        )  # fmt: skip
+        editor.add_photo(part, _photo(category, n), "image/jpeg")
+        if qty:
+            inventory.receive(
+                [Receipt(part.id, qty, cost)], user_id=user.id, vendor_id=part.vendor_id
+            )
+
+
+PEOPLE = [
+    ("Jordan Reyes", "jordan@example.com", "214 Maple St", "Austin", "TX", "78702"),
+    ("Sam Whitfield", "sam@example.com", "9 Harbor Rd", "Portland", "ME", "04101"),
+    ("Priya Nair", "priya@example.com", "1580 Lakeview Dr", "Columbus", "OH", "43215"),
+    ("Chris Delgado", "chris@example.com", "77 Mission Ave", "Fresno", "CA", "93701"),
+    ("Morgan Ellis", "morgan@example.com", "402 Birch Ln", "Atlanta", "GA", "30309"),
+]
+
+
+def _demo_orders(db, user) -> None:
+    rng = random.Random(7)  # noqa: S311 - demo data, the same every time
+    ids = db.scalars(select(Part.id).where(Part.pickup_only.is_(False)).order_by(Part.id)).all()
+    now = datetime.now(UTC)
+    for n in range(16):
+        stock = Inventory(db).available(list(ids))
+        choices = [i for i in ids if stock[i] > 2]
+        cart = [
+            CartLine(i, rng.choice((1, 1, 2)))
+            for i in rng.sample(choices, rng.choice((1, 1, 2, 3)))
+        ]
+        person = PEOPLE[n % len(PEOPLE)]
+        name, email, line1, city, state, postal = person
+        method = "pickup" if n % 7 == 5 else "ship"
+        quote = CartPricer(db).quote(cart, method, state)
+        PlaceOrder(db).run(
+            cart, Buyer(name, email, "555-0100", line1, None, city, state, postal, vehicle="2018 Honda Civic"),
+            method, expected_total=quote["total_cents"], key=f"demo-order-{n:08d}",
+        )  # fmt: skip
+        payment = db.scalar(select(Payment).order_by(Payment.id.desc()).limit(1))
+        Payments(db).paid(payment.session_id, f"demo_pi_{payment.id}", payment.amount_cents, None)
+        order = db.get(Order, payment.order_id)
+        order.placed_at = now - timedelta(days=(15 - n) * 1.7, hours=rng.randint(0, 6))
+        db.flush()  # the steps below lock and reread the order
+        work = Fulfillment(db)
+        if n < 11 and method == "ship":
+            work.ship(order.id, user, "UPS", f"1Z999AA1{n:010d}")
+            if n < 8:
+                work.delivered(order.id, user)
+                order.delivered_at = order.placed_at + timedelta(days=4)
+            order.shipped_at = order.placed_at + timedelta(days=1)
+        elif n < 11:
+            work.ready(order.id, user)
+            work.picked_up(order.id, user)
+        elif n in (12, 13) and order.method == "ship":
+            work.pack(order.id, user)
+        db.flush()
 
 
 def seed_demo() -> dict:
-    with Session(get_engine()) as db:
-        if db.scalar(select(func.count()).select_from(Customer)):
-            return {"ok": False, "error": "Database already has customers; demo data not loaded."}
-
-        _apply_shop_profile(db)
-
-        user = db.scalar(select(User).where(User.email == DEMO_EMAIL))
-        if user is None:
-            user = User(
-                email=DEMO_EMAIL,
-                name="Demo Mechanic",
-                password_hash=hash_password(DEMO_PASSWORD),
-                role="owner",
-            )
-            db.add(user)
+    wire()
+    setup_shop()
+    with session_scope() as db:
+        if db.scalar(select(func.count()).select_from(Part)):
+            return {"ok": False, "error": "The store already has parts; demo data was not added."}
+        store = get_store(db)
+        for field, value in {
+            "name": "Ironside Auto Parts", "tagline": "New and used parts that fit the first time.",
+            "phone": "(555) 010-0199", "email": "store@example.com", "address_line1": "120 Foundry St",
+            "city": "Austin", "state": "TX", "postal_code": "78702", "timezone": "America/Chicago",
+            "tax_rate": 8.25, "tax_state": "TX",
+            "hours": {d: {"open": "08:00", "close": "18:00"} for d in ("mon", "tue", "wed", "thu", "fri")}
+            | {"sat": {"open": "09:00", "close": "14:00"}, "sun": None},
+            "pickup_instructions": "Use the side door on 3rd St and ring the bell.",
+            "about_text": "We buy, test, and sell auto parts.\n\nEvery used part is inspected, graded, "
+            "and photographed before it's listed.",
+            "returns_policy": "Return unused parts within 30 days for a refund. Parts must be clean and in "
+            "their original box. Core deposits are refunded when we receive your old part.",
+            "shipping_policy": "Orders placed before 2 PM on a weekday ship the same day.",
+        }.items():  # fmt: skip
+            setattr(store, field, value)
+        store.notify_by_email = False
+        user = User(
+            email="demo@example.com",
+            name="Demo Owner",
+            role="owner",
+            password_hash=hash_password("demo-password-123"),
+        )
+        db.add(user)
         db.flush()
-
-        # --- Suppliers and a small parts list (stock comes out when jobs are completed)
-        supply = Vendor(
-            name="Sample Parts Supply",
-            phone="(555) 010-0190",
-            account_number="DEMO-ACCT-001",
-            notes="PLACEHOLDER vendor. Delivers twice a day.",
-        )
-        tires = Vendor(name="Sample Tire Co.", phone="(555) 010-0191")
-        db.add_all([supply, tires])
-        db.flush()
-        pad_part = Part(
-            name="Front brake pad set (ceramic)",
-            part_number="DEMO-PAD-1001",
-            category="Brakes",
-            vendor_id=supply.id,
-            cost_cents=5400,
-            price_cents=8911,
-            quantity=Decimal("4"),
-            reorder_at=Decimal("2"),
-            warranty_months=12,
-            warranty_miles=12000,
-        )
-        rotor_part = Part(
-            name="Front brake rotor",
-            part_number="DEMO-ROT-2002",
-            category="Brakes",
-            vendor_id=supply.id,
-            cost_cents=8200,
-            price_cents=13600,
-            quantity=Decimal("4"),
-            reorder_at=Decimal("2"),
-            warranty_months=12,
-            warranty_miles=12000,
-        )
-        db.add_all(
-            [
-                pad_part,
-                rotor_part,
-                Part(
-                    name="Oil filter",
-                    part_number="DEMO-OF-3003",
-                    category="Maintenance",
-                    vendor_id=supply.id,
-                    cost_cents=450,
-                    quantity=Decimal("12"),
-                    reorder_at=Decimal("4"),
-                ),
-                Part(
-                    name="5W-30 synthetic oil (quart)",
-                    category="Fluids",
-                    vendor_id=supply.id,
-                    cost_cents=650,
-                    price_cents=1100,
-                    quantity=Decimal("30"),
-                    reorder_at=Decimal("10"),
-                ),
-                Part(
-                    name="Wiper blade, 22 in",
-                    category="Accessories",
-                    cost_cents=900,
-                    price_cents=1800,
-                ),
-            ]
-        )
-        db.flush()
-
-        # --- The full workflow: John Smith's 2018 Accord, front brakes, $650.00
-        john = _customer(
-            db,
-            "John",
-            "Smith",
-            "(555) 010-0101",
-            "john.smith@example.com",
-            preferred_contact="text",
-            internal_notes="Prefers texts. Usually waits in the lobby.",
-        )
-        accord = _vehicle(
-            db,
-            john,
-            year=2018,
-            make="Honda",
-            model="Accord",
-            trim="LX",
-            vin="1HGCV1F13JA000001",
-            license_plate="DEM0101",
-            license_state="NY",
-            mileage=61200,
-            engine="1.5L Turbo I4",
-            transmission="CVT",
-            color="Silver",
-        )
-
-        wo = workflow.create_work_order(
-            db,
-            user,
-            WorkOrderCreate(
-                customer_id=john.id,
-                vehicle_id=accord.id,
-                mileage_in=61240,
-                concern="Customer states vehicle shakes when braking from highway speed.",
-                items=[
-                    LineItemIn(
-                        kind="labor",
-                        description="Replace front brake pads and rotors",
-                        quantity=Decimal("2.0"),
-                    ),
-                    LineItemIn(
-                        kind="part",
-                        description="Front brake pad set (ceramic)",
-                        part_number="DEMO-PAD-1001",
-                        part_id=pad_part.id,
-                        unit_price_cents=8911,
-                        unit_cost_cents=5400,
-                        vendor_name="Sample Parts Supply",
-                        warranty_months=12,
-                        warranty_miles=12000,
-                    ),
-                    LineItemIn(
-                        kind="part",
-                        description="Front brake rotor",
-                        quantity=Decimal("2"),
-                        part_number="DEMO-ROT-2002",
-                        part_id=rotor_part.id,
-                        unit_price_cents=13600,
-                        unit_cost_cents=8200,
-                        vendor_name="Sample Parts Supply",
-                        warranty_months=12,
-                        warranty_miles=12000,
-                    ),
-                    LineItemIn(
-                        kind="fee", description="Shop supplies and disposal", unit_price_cents=2000
-                    ),
-                ],
-            ),
-        )
-        workflow.change_work_order_status(db, user, wo, "diagnosing", False)
-
-        # Digital inspection with traffic-light findings (no demo photos: the camera adds
-        # real ones).
-        insp = inspections.start(db, user, wo)
-        findings = {
-            "Brakes": (
-                "urgent",
-                "Front pads at 2 mm. Front rotors below minimum thickness and warped, "
-                "which causes the shake when braking.",
-                "Replace front pads and rotors",
-                63000,
-            ),
-            "Tires": (
-                "monitor",
-                "Rear tires at 4/32 in. Plan on replacing within 6 months.",
-                None,
-                None,
-            ),
-            "Fluids": ("monitor", "Brake fluid is dark.", "Brake fluid flush at next visit", 11000),
-        }
-        for it in insp.items:
-            status, notes, rec, cost = findings.get(it.category, ("good", None, None, None))
-            inspections.update_item(
-                db,
-                user,
-                it,
-                {
-                    "status": status,
-                    "notes": notes,
-                    "recommendation": rec,
-                    "estimated_cost_cents": cost,
-                },
-            )
-        inspections.update(
-            db,
-            user,
-            insp,
-            {
-                "summary": "Front brakes need replacing now. Everything else is in good shape; "
-                "keep an eye on the rear tires.",
-                "status": "completed",
-            },
-        )
-        est = workflow.create_estimate(
-            db,
-            user,
-            EstimateCreate(
-                customer_id=john.id,
-                vehicle_id=accord.id,
-                work_order_id=wo.id,
-                customer_notes="Front rotors are below minimum thickness and warped; "
-                "pads at 2 mm. Rear brakes measured fine.",
-            ),
-        )
-        assert est.total_cents == 65000, est.total_cents
-        est.inspection_id = insp.id
-        workflow.mark_estimate_sent(db, user, est)
-        workflow.record_estimate_decision(
-            db,
-            user,
-            est,
-            DecisionIn(decision="approved", method="phone", note="Approved by phone."),
-        )
-        workflow.convert_estimate(db, user, est)
-        for status in ("in_repair", "quality_check"):
-            workflow.change_work_order_status(db, user, wo, status, False)
-        wo.mileage_out = 61252
-        inv = workflow.invoice_from_work_order(db, user, wo, InvoiceFromWorkOrder())
-        workflow.mark_invoice_sent(db, user, inv)
-        workflow.record_manual_payment(
-            db,
-            user,
-            inv.id,
-            PaymentIn(amount_cents=65000, method="card", reference="Terminal, Visa ending 0000"),
-        )
-        wo.qc_checklist = {
-            k: True
-            for k in (
-                "repair_completed",
-                "vehicle_inspected",
-                "test_drive_completed",
-                "tools_removed",
-                "old_parts_handled",
-                "customer_notified",
-                "invoice_generated",
-                "payment_confirmed",
-            )
-        }
-        workflow.change_work_order_status(db, user, wo, "ready_for_pickup", False)
-        workflow.change_work_order_status(db, user, wo, "completed", False)
-        history.add_manual(
-            db,
-            user,
-            accord,
-            {
-                "service_date": date(2026, 4, 18),
-                "mileage": 55020,
-                "summary": "Oil and filter change, tire rotation",
-                "performed_by": "Previous shop",
-                "notes": "From the customer's paper records.",
-            },
-        )
-
-        # --- An open job waiting on approval
-        maria = _customer(
-            db,
-            "Maria",
-            "Garcia",
-            "(555) 010-0102",
-            "maria.garcia@example.com",
-            preferred_contact="phone",
-        )
-        rav = _vehicle(
-            db,
-            maria,
-            year=2015,
-            make="Toyota",
-            model="RAV4",
-            mileage=118400,
-            license_plate="DEM0102",
-            license_state="NY",
-            color="Blue",
-        )
-        wo2 = workflow.create_work_order(
-            db,
-            user,
-            WorkOrderCreate(
-                customer_id=maria.id,
-                vehicle_id=rav.id,
-                mileage_in=118410,
-                concern="Check engine light on; rough idle when cold.",
-                items=[
-                    LineItemIn(
-                        kind="labor",
-                        description="Diagnose check engine light",
-                        quantity=Decimal("1.0"),
-                    )
-                ],
-            ),
-        )
-        workflow.change_work_order_status(db, user, wo2, "waiting_approval", False)
-        est2 = workflow.create_estimate(
-            db,
-            user,
-            EstimateCreate(
-                customer_id=maria.id,
-                vehicle_id=rav.id,
-                work_order_id=wo2.id,
-                items=[
-                    LineItemIn(
-                        kind="labor",
-                        description="Diagnose check engine light (P0301)",
-                        quantity=Decimal("1.0"),
-                    ),
-                    LineItemIn(
-                        kind="labor",
-                        description="Replace ignition coil, cylinder 1",
-                        quantity=Decimal("0.5"),
-                    ),
-                    LineItemIn(
-                        kind="part",
-                        description="Ignition coil",
-                        part_number="DEMO-COIL-3",
-                        unit_cost_cents=6200,
-                    ),
-                ],
-            ),
-        )
-        workflow.mark_estimate_sent(db, user, est2)
-
-        # --- An unpaid invoice from last week
-        dev = _customer(db, "Devon", "Brooks", "(555) 010-0103", None)
-        f150 = _vehicle(
-            db,
-            dev,
-            year=2012,
-            make="Ford",
-            model="F-150",
-            mileage=152000,
-            license_plate="DEM0103",
-            license_state="NY",
-        )
-        wo3 = workflow.create_work_order(
-            db,
-            user,
-            WorkOrderCreate(
-                customer_id=dev.id,
-                vehicle_id=f150.id,
-                mileage_in=152010,
-                concern="Oil change and tire rotation.",
-                items=[
-                    LineItemIn(
-                        kind="part",
-                        description="Full synthetic oil and filter",
-                        unit_price_cents=5495,
-                    ),
-                    LineItemIn(kind="labor", description="Tire rotation", quantity=Decimal("0.5")),
-                ],
-            ),
-        )
-        workflow.change_work_order_status(db, user, wo3, "ready_for_pickup", False)
-        inv3 = workflow.invoice_from_work_order(db, user, wo3, InvoiceFromWorkOrder())
-        inv3.issue_date = inv3.issue_date - timedelta(days=8)
-        inv3.due_date = inv3.issue_date + timedelta(days=7)
-        workflow.mark_invoice_sent(db, user, inv3)
-
-        # --- A new online appointment request
-        db.add(
-            Appointment(
-                status="requested",
-                source="online",
-                requested_service="Brake Service",
-                concern="Squealing noise from the rear when stopping.",
-                preferred_date=(datetime.now(UTC) + timedelta(days=2)).date(),
-                preferred_time="Morning",
-                contact_name="Alex Kim",
-                contact_phone="(555) 010-0104",
-                contact_email="alex.kim@example.com",
-                vehicle_description="2019 Subaru Outback",
-                reported_mileage=54000,
-            )
-        )
-        # --- A confirmed appointment tomorrow for an existing customer
-        tomorrow_9 = (datetime.now(UTC) + timedelta(days=1)).replace(
-            hour=13, minute=0, second=0, microsecond=0
-        )
-        db.add(
-            Appointment(
-                status="confirmed",
-                customer_id=maria.id,
-                vehicle_id=rav.id,
-                starts_at=tomorrow_9,
-                ends_at=tomorrow_9 + timedelta(hours=2),
-                requested_service="Diagnostics",
-                source="admin",
-            )
-        )
-        # --- Maintenance reminders: the Accord's next oil change, and the RAV4 due now
-        today = date.today()
-        db.add_all(
-            [
-                MaintenanceReminder(
-                    vehicle_id=accord.id,
-                    customer_id=john.id,
-                    kind="oil_change",
-                    title="Oil change",
-                    due_date=today + timedelta(days=150),
-                    due_mileage=66252,
-                    status="open",
-                ),
-                MaintenanceReminder(
-                    vehicle_id=rav.id,
-                    customer_id=maria.id,
-                    kind="tire_rotation",
-                    title="Tire rotation",
-                    due_date=today + timedelta(days=5),
-                    status="open",
-                ),
-            ]
-        )
-        # --- A few expenses this month
-        first = today.replace(day=1)
-        db.add_all(
-            [
-                Expense(
-                    expense_date=first,
-                    category="rent",
-                    amount_cents=150000,
-                    vendor_name="PLACEHOLDER landlord",
-                    description="Shop rent",
-                    created_by_user_id=user.id,
-                ),
-                Expense(
-                    expense_date=today,
-                    category="parts",
-                    amount_cents=27200,
-                    vendor_id=supply.id,
-                    description="Brake parts restock",
-                    created_by_user_id=user.id,
-                ),
-                Expense(
-                    expense_date=today,
-                    category="supplies",
-                    amount_cents=4599,
-                    description="Shop towels, brake cleaner",
-                    created_by_user_id=user.id,
-                ),
-            ]
-        )
-        db.commit()
-        return {
-            "ok": True,
-            "login": DEMO_EMAIL,
-            "password": DEMO_PASSWORD,
-            "demo_invoice": inv.number,
-            "demo_total_cents": inv.total_cents,
-        }
+        _demo_parts(db, user)
+        _demo_orders(db, user)
+        store.notify_by_email = True
+    return {"ok": True, "login": "demo@example.com / demo-password-123"}

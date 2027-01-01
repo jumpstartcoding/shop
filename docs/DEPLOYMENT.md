@@ -4,29 +4,24 @@ This takes about an hour of clicking and pasting, plus waiting for a few approva
 
 ## What you end up with
 
-```
-           your-domain.com
-                 │
-            CloudFront ─────────── /api/* ──► Lambda (FastAPI container) ──► Neon Postgres
-                 │                               │        │
-        S3 (website files)          S3 (PDFs, signatures)  SES (email)
-                                                     ▲
-                       EventBridge (nightly upkeep) ─┘
+The website, photos, API, database, queue, and email described in [ARCHITECTURE.md](ARCHITECTURE.md), plus:
 
+```
  GitHub Actions: test → migrate → build image → update AWS → upload site → go-live checks
  GitHub Actions (nightly): database dump → S3 backups bucket
 ```
 
-Monthly cost for one shop: roughly $1–2 of AWS plus your domain, and Stripe's fee per card payment. Details: README → Production Cost Estimate.
+Monthly cost for a small store: about $6, mostly the database, plus your domain, and Stripe's fee on each order. Details: README, What it costs.
 
 ## Before you start
 
 | You need | Where | Notes |
 |---|---|---|
 | AWS account | aws.amazon.com | Turn on MFA for the root user. Use region **us-east-1** (N. Virginia) throughout. |
-| Neon account | neon.tech | Free plan. |
+| Neon account | neon.tech | The free plan is fine for setup. Move to Launch before the first real order; the free plan pauses when its monthly allowance runs out. |
 | A domain | Any registrar, or Route 53 | Optional for the first deploy; the site works on a CloudFront address until you have one. |
 | Stripe account | stripe.com | Optional at first. Business verification can take a few days, so start it early. |
+| Shippo account | goshippo.com | Optional. Lets staff compare rates and buy labels in the dashboard. |
 | Admin access to the GitHub repo | github.com/jumpstartcoding/shop | To add secrets and variables. |
 
 Values you'll collect as you go (keep them in a password manager):
@@ -59,7 +54,7 @@ The app reads these from **Systems Manager Parameter Store** each time it starts
 read -rsp "Neon connection string: " V && echo && \
 aws ssm put-parameter --name /shop/prod/DATABASE_URL --type SecureString --value "$V" --overwrite && unset V
 ```
-Stripe keys get added the same way later (step 10).
+Stripe and Shippo keys get added the same way later (steps 10 and 11).
 
 ## 4. One-time AWS setup (bootstrap stack)
 
@@ -99,7 +94,7 @@ Variables: `DOMAIN_NAME`, `CERTIFICATE_ARN`.
 ```bash
 aws ssm put-parameter --name /shop/prod/PUBLIC_BASE_URL --type String --value "https://dxxxx.cloudfront.net" --overwrite
 ```
-then restart the API (see "Restarting the API" below). Customer links and payment pages use this address, so set it before sending anything to customers. Delete this parameter once you add a domain.
+then restart the API (see "Restarting the API" below). Order links, payment pages, and the sitemap use this address, so set it before you take orders. Delete this parameter once you add a domain.
 
 ## 6. Connect GitHub
 
@@ -118,7 +113,7 @@ Repo → **Settings → Secrets and variables → Actions**.
 | `AWS_CFN_ROLE_ARN` | bootstrap output `CloudFormationExecutionRoleArn` |
 | `AWS_ECR_REPOSITORY` | bootstrap output `ImageRepositoryUri` |
 | `AWS_REGION` | `us-east-1` |
-| `EMAIL_FROM_ADDRESS` | e.g. `service@yourshop.com` (its domain gets set up in SES; with option A it must be the hosted zone's domain) |
+| `EMAIL_FROM_ADDRESS` | e.g. `orders@yourshop.com` (its domain gets set up in SES; with option A it must be the hosted zone's domain) |
 | `ALERT_EMAIL` | where error alerts go |
 | `DOMAIN_NAME` | option A or B, e.g. `www.yourshop.com` |
 | `HOSTED_ZONE_ID` | option A |
@@ -136,11 +131,11 @@ Optional: `RESERVED_CONCURRENCY` (leave unset on a new AWS account), `STACK_NAME
 5. uploads the website;
 6. runs the **go-live checks** and puts them on the run's **Summary** page.
 
-Expect ⚠️ on the first run for the owner login, email (SES sandbox), Stripe, and the placeholder shop details. Those are the next steps. ❌ on database, schema, storage, or PDF fails the deploy; see Troubleshooting.
+Expect ⚠️ on the first run for the owner login, email (SES sandbox), Stripe, and the store details. Those are the next steps. ❌ on database, schema, storage, or PDF fails the deploy; see Troubleshooting.
 
 AWS emails `ALERT_EMAIL` an SNS subscription confirmation; click it so alerts reach you.
 
-## 8. Shop profile and owner login
+## 8. Owner login and store settings
 
 Get the function name:
 ```bash
@@ -148,7 +143,7 @@ FN=$(aws cloudformation describe-stacks --stack-name shop \
   --query "Stacks[0].Outputs[?OutputKey=='ApiFunctionName'].OutputValue" --output text)
 ```
 
-Load the placeholder shop profile and the standard services list, so the public site isn't empty (skip if you'd rather type everything in Settings):
+Add a starter list of part types (brakes, filters, and so on):
 ```bash
 aws lambda invoke --function-name "$FN" --cli-binary-format raw-in-base64-out \
   --payload '{"task":"setup_shop"}' /dev/stdout
@@ -161,36 +156,51 @@ jq -n --arg e "$E" --arg n "$N" --arg p "$P" '{task:"create_admin",email:$e,name
 aws lambda invoke --function-name "$FN" --cli-binary-format raw-in-base64-out \
   --payload file://admin.json /dev/stdout; rm admin.json; unset P
 ```
-Then sign in at `https://your-site/admin` and fill in **Settings**: real name, address, phone, hours, shop email, tax rate, labor rate, logo, and the authorization, terms, and warranty wording.
+Then sign in at `https://your-site/admin` and fill in **Store settings**: name, address, phone, hours, email, logo, shipping prices, sales tax, and policies. Then add parts one at a time, or all at once under **Import and export**, and invite staff under **Staff**.
 
 ## 9. Email (Amazon SES)
 
 The stack registered your email domain with SES.
 1. **Verification.** With option A it verifies itself within minutes. Otherwise add the three `EmailDkimRecords` CNAMEs at your registrar. SES console → **Identities** shows *Verified* when done.
-2. **Production access.** New SES accounts are in a sandbox: they can only send to addresses you've verified. SES console → **Account dashboard → Request production access**. Describe it plainly: *transactional email for an auto repair shop's own customers: appointment confirmations, estimates, invoices, and receipts they asked for; about 300 a month; no marketing.* AWS usually answers within a day.
+2. **Production access.** New SES accounts are in a sandbox: they can only send to addresses you've verified. SES console → **Account dashboard → Request production access**. Describe it plainly: *transactional email for an online auto parts store: order confirmations, shipping notices, refunds, and returns, sent only to customers who placed an order; about 1,000 a month; no marketing lists.* AWS usually answers within a day.
 3. Until then, verify your own address under **Identities** to test.
 4. Recommended: add a DMARC record to the domain's DNS: TXT `_dmarc` → `v=DMARC1; p=none;` (Gmail and Yahoo look for one).
 
 ## 10. Online payments (Stripe)
 
-Follow [PAYMENTS.md](PAYMENTS.md) for the Stripe side. The webhook URL is `https://your-site/api/webhooks/stripe`. Store the keys:
+Follow [PAYMENTS.md](PAYMENTS.md) for the Stripe side. The store can't take orders until this is done; customers can still browse. The webhook URL is `https://your-site/api/webhooks/stripe`. Store the keys:
 ```bash
 read -rsp "Stripe secret key: " V && echo && aws ssm put-parameter --name /shop/prod/STRIPE_SECRET_KEY --type SecureString --value "$V" --overwrite
 read -rsp "Webhook signing secret: " V && echo && aws ssm put-parameter --name /shop/prod/STRIPE_WEBHOOK_SECRET --type SecureString --value "$V" --overwrite; unset V
 ```
 Restart the API, then re-run the Deploy workflow (or run the checks by hand, below). The Online payments check confirms the key works and the webhook is registered with every event the app needs.
 
-## 11. Backups
+## 11. Shipping labels (Shippo)
+
+Skip this if you'd rather buy labels elsewhere and paste the tracking number.
+
+1. In Shippo, add a payment method and connect any carrier accounts you have. USPS and UPS work without one.
+2. Copy the API token from **Settings → API**, make a random value for the webhook address with `openssl rand -hex 24`, and store both:
+```bash
+read -rsp "Shippo token: " V && echo && aws ssm put-parameter --name /shop/prod/SHIPPO_API_TOKEN --type SecureString --value "$V" --overwrite
+read -rsp "Webhook value: " V && echo && aws ssm put-parameter --name /shop/prod/SHIPPO_WEBHOOK_TOKEN --type SecureString --value "$V" --overwrite; unset V
+```
+3. In Shippo, add a webhook for **Track Updated** to `https://your-site/api/webhooks/shippo/THAT-RANDOM-VALUE`. Orders then mark themselves delivered.
+4. Restart the API. Labels ship from the address in **Store settings**.
+
+## 12. Backups
 
 Turn on the nightly backup: [BACKUPS.md → Turning on nightly backups](BACKUPS.md#turning-on-nightly-backups).
 
-## 12. Final check
+## 13. Final check
 
 - [ ] Go-live checks: all ✅ (⚠️ only for things you've chosen to leave, like Stripe test mode).
-- [ ] Book an appointment on the public site from your phone; it shows up on the dashboard.
-- [ ] Send yourself an estimate, sign it on your phone, and check the signed PDF.
-- [ ] Pay a $1 test invoice online in Stripe test mode, check the receipt email, then refund it.
+- [ ] Order a part from your phone in Stripe test mode. The confirmation email arrives and the order is on the **Today** screen.
+- [ ] Pack it, ship it, and check the shipping email. Then refund it.
+- [ ] Order another and cancel it from the order page. The stock count is back where it was.
+- [ ] Switch Stripe to live keys and live webhook.
 - [ ] A nightly backup has run.
+- [ ] Neon is on the Launch plan.
 - [ ] Everything in [SECURITY.md → Owner checklist](SECURITY.md#owner-checklist).
 
 ---
@@ -207,7 +217,11 @@ aws lambda invoke --function-name "$FN" --cli-binary-format raw-in-base64-out \
 
 **Restarting the API** (after changing a Parameter Store value; the app reads them when it starts):
 ```bash
-aws lambda update-function-configuration --function-name "$FN" --description "restarted $(date -u +%FT%TZ)" >/dev/null
+for KEY in ApiFunctionName WorkerFunctionName; do
+  F=$(aws cloudformation describe-stacks --stack-name shop \
+    --query "Stacks[0].Outputs[?OutputKey=='$KEY'].OutputValue" --output text)
+  aws lambda update-function-configuration --function-name "$F" --description "restarted $(date -u +%FT%TZ)" >/dev/null
+done
 ```
 
 **Logs.** CloudWatch → **Log groups** → `/shop/shop/api`. Every request is one JSON line with a `request_id`; errors have `"level": "error"`. Logs are kept 30 days.
@@ -234,7 +248,10 @@ aws lambda update-function-configuration --function-name "$FN" --description "re
 | ❌ Public address | Set the domain variables, or `PUBLIC_BASE_URL` in Parameter Store (option C). |
 | ❌ Email: domain not verified | DKIM records missing or still propagating; SES can take up to 72 hours. |
 | Site shows `{"error":{"code":"forbidden"...}}` | You're on the Lambda Function URL directly. Use the CloudFront address. |
-| Customer emails don't arrive | SES is still in the sandbox (step 9), or they went to spam (add the DMARC record). The invoice/estimate page in the app shows whether each email was sent. |
+| Customer emails don't arrive | SES is still in the sandbox (step 9), or they went to spam (add the DMARC record). The order page in the dashboard shows whether each email was sent. |
+| Alert: a queued job was set aside | The app retried it five times. The API log group says why (search for `queue_message_failed`). The email itself is still in the database, and the order page lets you send it again. Fix the cause, then empty the queue in the `DeadLetterQueueUrl` output. |
+| "is not authorized to perform: sqs:CreateQueue" | The bootstrap stack is older than the job queue. Update it as below. |
+| A price or photo change doesn't show | Store pages are kept for about a minute. Reload after that. |
 
 Updating the bootstrap stack (CloudShell; keep any overrides you used the first time, such as `CreateGitHubOidcProvider=false`):
 ```bash

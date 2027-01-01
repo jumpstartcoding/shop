@@ -3,7 +3,7 @@
 Phones already shrink photos before upload (see frontend/src/lib/photos.ts), but the server
 never trusts that: every upload is decoded with Pillow, rotated upright from its EXIF
 orientation, flattened to RGB, resized, and re-encoded. Re-encoding drops all metadata, so a
-photo taken in the bay never carries the phone's GPS position to a customer.
+product photo never carries the phone's GPS position to a customer.
 """
 
 import io

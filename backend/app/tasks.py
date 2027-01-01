@@ -2,9 +2,10 @@
 
 uv run python -m app.tasks migrate
 uv run python -m app.tasks create-admin --email you@shop.com --name "Your Name"
+uv run python -m app.tasks hourly
 uv run python -m app.tasks nightly
 uv run python -m app.tasks doctor         # go-live checks
-uv run python -m app.tasks setup-shop     # placeholder shop profile + services list
+uv run python -m app.tasks setup-shop     # starter categories
 uv run python -m app.tasks seed-demo      # development only
 """
 
@@ -18,7 +19,7 @@ from sqlalchemy import func, select
 from app.config import get_settings
 from app.core.security import hash_password
 from app.db import get_engine, reset_engine
-from app.models import Invoice, User
+from app.modules.identity.models import User
 
 log = structlog.get_logger()
 
@@ -60,53 +61,56 @@ def create_admin(email: str, name: str, password: str) -> dict:
         return {"ok": True, "user_id": user.id}
 
 
+def hourly() -> dict:
+    """Upkeep that catches anything a webhook or queue missed. Each step is its own
+    transaction, so one failing can't undo another."""
+    from app.container import wire
+    from app.db import session_scope
+    from app.modules.notifications.delivery import sweep
+    from app.modules.orders.lifecycle import expire_unpaid, remind_carts
+
+    wire()
+    with session_scope() as db:
+        expired = expire_unpaid(db)
+    with session_scope() as db:
+        reminded = remind_carts(db)
+    result = {"ok": True, "orders_expired": expired, "reminders": reminded, "emails_sent": sweep()}
+    log.info("hourly_done", **result)
+    return result
+
+
 def nightly() -> dict:
-    """Daily upkeep (EventBridge, early morning shop time):
-    - unpaid invoices past their due date become overdue;
-    - estimates still waiting on the customer past their valid-until date expire;
-    - due maintenance reminders are emailed, if the shop turned that on in Settings.
-    Each step commits on its own, so a failed email can't undo the status updates."""
-    from sqlalchemy.orm import Session
+    """Early morning: tell the store what's running low, and delete old technical records."""
+    from datetime import UTC, datetime, timedelta
 
-    from app.core import audit
-    from app.models import Estimate
-    from app.services import reminders
-    from app.services.business import get_business, shop_today
-    from app.services.workflow import settle_invoice_status
+    from sqlalchemy import delete
 
-    with Session(get_engine()) as db:
-        today = shop_today(get_business(db))
-        overdue = 0
-        for inv in db.scalars(
-            select(Invoice).where(Invoice.status.in_(("sent", "viewed")), Invoice.due_date < today)
-        ):
-            settle_invoice_status(inv, today)
-            overdue += 1
-        expired = 0
-        for est in db.scalars(
-            select(Estimate).where(
-                Estimate.status.in_(("sent", "viewed")), Estimate.expires_on < today
+    from app.container import wire
+    from app.core import ratelimit
+    from app.db import session_scope
+    from app.modules.identity.models import UserSession
+    from app.modules.notifications.public import Notifier
+    from app.modules.reporting.service import Reports
+
+    wire()
+    with session_scope() as db:
+        low = Reports(db).reorder()
+        if low:
+            lines = [f"{r['name']} ({r['sku']}): {r['available']} left" for r in low[:40]]
+            more = f"\n...and {len(low) - 40} more." if len(low) > 40 else ""
+            Notifier(db).tell_store(
+                f"{len(low)} part{'s' if len(low) != 1 else ''} to reorder",
+                "These are at or below their reorder point:\n\n" + "\n".join(lines) + more,
+                "/admin/reorder",
             )
-        ):
-            est.status = "expired"
-            audit.record(
-                db,
-                actor="system",
-                action="estimate.expired",
-                entity_type="estimate",
-                entity_id=est.id,
-                details={"expires_on": str(est.expires_on)},
+    with session_scope() as db:
+        ratelimit.prune(db)
+        db.execute(
+            delete(UserSession).where(
+                UserSession.expires_at < datetime.now(UTC) - timedelta(days=30)
             )
-            expired += 1
-        db.commit()
-        reminder_result = reminders.nightly(db)
-        db.commit()
-    result = {
-        "ok": True,
-        "invoices_marked_overdue": overdue,
-        "estimates_expired": expired,
-        **reminder_result,
-    }
+        )
+    result = {"ok": True, "low_stock": len(low)}
     log.info("nightly_done", **result)
     return result
 
@@ -119,6 +123,8 @@ def run(event: dict) -> dict:
         return create_admin(event["email"], event["name"], event["password"])
     if task == "nightly":
         return nightly()
+    if task == "hourly":
+        return hourly()
     if task == "doctor":
         from app.doctor import run_checks
 
@@ -135,6 +141,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("migrate")
     sub.add_parser("nightly")
+    sub.add_parser("hourly")
     sub.add_parser("seed-demo")
     sub.add_parser("doctor")
     sub.add_parser("setup-shop")
@@ -147,6 +154,8 @@ def main() -> None:
         print(migrate())
     elif args.cmd == "nightly":
         print(nightly())
+    elif args.cmd == "hourly":
+        print(hourly())
     elif args.cmd == "create-admin":
         password = os.environ.get("ADMIN_PASSWORD") or getpass.getpass("Password (12+ chars): ")
         print(create_admin(args.email, args.name, password))
