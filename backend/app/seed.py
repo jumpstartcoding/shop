@@ -1,26 +1,33 @@
-"""Starter categories for a new store, and demo data for development."""
+"""Starter categories for a new store, and sample data for development and demos."""
 
-import io
 import random
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
+from app.config import get_settings
 from app.container import wire
+from app.core.models import DocumentCounter
 from app.core.schemas import slugify
 from app.core.security import hash_password
 from app.db import session_scope
-from app.modules.catalog.models import Category, Part
+from app.modules.catalog.models import Category, Part, PartNumber
 from app.modules.catalog.schemas import PartIn
 from app.modules.catalog.service import PartEditor
 from app.modules.identity.models import User
-from app.modules.inventory.models import Vendor
+from app.modules.inventory.models import StockLevel, StockMovement, Vendor
 from app.modules.inventory.public import Inventory, Receipt
+from app.modules.notifications.models import OutboxEmail
 from app.modules.orders.checkout import Buyer, CartLine, CartPricer, PlaceOrder
 from app.modules.orders.fulfillment import Fulfillment
-from app.modules.orders.models import Order
-from app.modules.payments.models import Payment
+from app.modules.orders.models import Customer, Order, Return
+from app.modules.orders.returns import Returns
+from app.modules.payments.gateway import DEMO_INTENT, DemoGateway
+from app.modules.payments.models import Payment, Refund
 from app.modules.payments.public import Payments
+from app.modules.store.models import Inquiry
 from app.modules.store.public import get_store
 
 CATEGORIES = (
@@ -65,59 +72,24 @@ DEMO = [
     ("18 in Alloy Wheel", "OEM", "42700-TBA-L92", "", "Wheels and Tires", "used", "B", 13500, None, 0, 5500, 4, 26, "2016-2021 Honda Civic"),
     ("Full Synthetic 5W-30, 5 qt", "Mobil 1", "120764", "", "Fluids", "new", None, 2899, None, 0, 2050, 24, 10, ""),
 ]  # fmt: skip
-TINTS = [(52, 66, 78), (84, 74, 64), (64, 78, 70), (70, 66, 84), (92, 70, 62)]
+PHOTOS = Path(__file__).parent / "demo_photos"  # drawn for this project, one per part
+SUPPLIERS = ("Metro Parts Supply (sample)", "Riverside Auto Salvage (sample)")
 
 
-def _photo(category: str, n: int) -> bytes:
-    """A plain labeled placeholder, so the demo looks like a store without using anyone's
-    photographs."""
-    from PIL import Image, ImageDraw, ImageFont
-
-    from app.documents.render import HERE
-
-    tint = TINTS[n % len(TINTS)]
-    img = Image.new("RGB", (1200, 900), (236, 234, 229))
-    d = ImageDraw.Draw(img)
-    cx, cy = 600, 420
-    if category in ("Brakes", "Wheels and Tires"):
-        d.ellipse((cx - 290, cy - 290, cx + 290, cy + 290), fill=tint)
-        d.ellipse((cx - 130, cy - 130, cx + 130, cy + 130), fill=(236, 234, 229))
-        d.ellipse((cx - 90, cy - 90, cx + 90, cy + 90), fill=tint)
-    elif category in ("Filters", "Fluids", "Electrical"):
-        d.rounded_rectangle((cx - 230, cy - 270, cx + 230, cy + 270), 40, fill=tint)
-        for y in range(cy - 190, cy + 230, 60):
-            d.line((cx - 180, y, cx + 180, y), fill=(236, 234, 229), width=10)
-    else:
-        d.polygon(
-            [
-                (cx - 330, cy + 210),
-                (cx - 250, cy - 200),
-                (cx + 220, cy - 250),
-                (cx + 340, cy + 120),
-            ],
-            fill=tint,
-        )
-    try:
-        font = ImageFont.truetype(
-            str(HERE / "fonts" / "barlow-condensed-latin-600-normal.woff2"), 54
-        )
-    except OSError:
-        font = ImageFont.load_default(54)
-    d.text((cx, 810), "Demo photo", fill=(120, 116, 108), font=font, anchor="mm")
-    out = io.BytesIO()
-    img.save(out, "JPEG", quality=88)
-    return out.getvalue()
+def _photo(number: str) -> bytes:
+    return (PHOTOS / f"{number}.jpg").read_bytes()
 
 
-def _demo_parts(db, user) -> None:
+def _demo_parts(db, user) -> int:
     from app.modules.catalog.domain import parse_fits
 
-    vendor = Vendor(name="Metro Parts Supply", phone="555-0142", email="orders@example.com")
-    salvage = Vendor(name="Riverside Auto Salvage", phone="555-0177")
+    vendor = Vendor(name=SUPPLIERS[0], phone="555-0142", email="orders@example.com")
+    salvage = Vendor(name=SUPPLIERS[1], phone="555-0177")
     db.add_all([vendor, salvage])
     db.flush()
     categories = {c.name: c.id for c in db.scalars(select(Category))}
     editor, inventory = PartEditor(db), Inventory(db)
+    added = 0
     for n, row in enumerate(DEMO):
         (
             name,
@@ -135,6 +107,15 @@ def _demo_parts(db, user) -> None:
             lb,
             fits,
         ) = row
+        mine = db.scalar(
+            select(Part)
+            .join(Part.numbers)
+            .where(PartNumber.number == number, PartNumber.kind == "main")
+        )
+        if mine:  # the store already sells it: leave it alone, apart from a missing picture
+            if not mine.photos:
+                editor.add_photo(mine, _photo(number), "image/jpeg")
+            continue
         used = condition == "used"
         part = editor.create(
             PartIn(
@@ -152,11 +133,13 @@ def _demo_parts(db, user) -> None:
             ),
             user,
         )  # fmt: skip
-        editor.add_photo(part, _photo(category, n), "image/jpeg")
+        editor.add_photo(part, _photo(number), "image/jpeg")
+        added += 1
         if qty:
             inventory.receive(
                 [Receipt(part.id, qty, cost)], user_id=user.id, vendor_id=part.vendor_id
             )
+    return added
 
 
 PEOPLE = [
@@ -170,8 +153,14 @@ PEOPLE = [
 
 def _demo_orders(db, user) -> None:
     rng = random.Random(7)  # noqa: S311 - demo data, the same every time
-    ids = db.scalars(select(Part.id).where(Part.pickup_only.is_(False)).order_by(Part.id)).all()
+    sample = select(Vendor.id).where(Vendor.name.in_(SUPPLIERS))
+    ids = db.scalars(
+        select(Part.id)
+        .where(Part.pickup_only.is_(False), Part.vendor_id.in_(sample))
+        .order_by(Part.id)
+    ).all()
     now = datetime.now(UTC)
+    payments = Payments(db, DemoGateway())
     for n in range(16):
         stock = Inventory(db).available(list(ids))
         choices = [i for i in ids if stock[i] > 2]
@@ -183,12 +172,12 @@ def _demo_orders(db, user) -> None:
         name, email, line1, city, state, postal = person
         method = "pickup" if n % 7 == 5 else "ship"
         quote = CartPricer(db).quote(cart, method, state)
-        PlaceOrder(db).run(
+        PlaceOrder(db, payments=payments).run(
             cart, Buyer(name, email, "555-0100", line1, None, city, state, postal, vehicle="2018 Honda Civic"),
             method, expected_total=quote["total_cents"], key=f"demo-order-{n:08d}",
         )  # fmt: skip
         payment = db.scalar(select(Payment).order_by(Payment.id.desc()).limit(1))
-        Payments(db).paid(payment.session_id, f"demo_pi_{payment.id}", payment.amount_cents, None)
+        payments.paid(payment.session_id, f"{DEMO_INTENT}{payment.id}", payment.amount_cents, None)
         order = db.get(Order, payment.order_id)
         order.placed_at = now - timedelta(days=(15 - n) * 1.7, hours=rng.randint(0, 6))
         db.flush()  # the steps below lock and reread the order
@@ -207,29 +196,66 @@ def _demo_orders(db, user) -> None:
         db.flush()
 
 
+SAMPLE_STORE = {
+    "tagline": "New and used parts that fit the first time.",
+    "phone": "(555) 010-0199", "email": "store@example.com", "address_line1": "120 Foundry St",
+    "city": "Austin", "state": "TX", "postal_code": "78702",
+    "tax_rate": Decimal("8.25"), "tax_state": "TX",
+    "hours": {d: {"open": "08:00", "close": "18:00"} for d in ("mon", "tue", "wed", "thu", "fri")}
+    | {"sat": {"open": "09:00", "close": "14:00"}, "sun": None},
+    "pickup_instructions": "Use the side door on 3rd St and ring the bell.",
+    "about_text": "We buy, test, and sell auto parts.\n\nEvery used part is inspected, graded, "
+    "and photographed before it's listed.",
+    "returns_policy": "Return unused parts within 30 days for a refund. Parts must be clean and in "
+    "their original box. Core deposits are refunded when we receive your old part.",
+    "shipping_policy": "Orders placed before 2 PM on a weekday ship the same day.",
+}  # fmt: skip
+# These only make sense as a set, so they're filled in together or not at all.
+ADDRESS = ("address_line1", "city", "state", "postal_code", "tax_rate", "tax_state")
+EMPTY = {"hours": {}, "tax_rate": Decimal(0)}
+
+
+def _fill_store(store) -> None:
+    """Sample details for whatever the owner hasn't filled in."""
+    has_address = any(getattr(store, f) for f in ADDRESS)
+    for field, value in SAMPLE_STORE.items():
+        if not getattr(store, field) and not (field in ADDRESS and has_address):
+            setattr(store, field, value)
+
+
+def _demo_extras(db) -> None:
+    """Something waiting on the Returns and Messages screens."""
+    order = db.scalar(select(Order).where(Order.status == "delivered").order_by(Order.id.desc()))
+    Returns(db).request(order, {order.items[0].id: 1}, "Ordered the wrong size. Box is unopened.")
+    db.add(
+        Inquiry(
+            name="Taylor Brooks", email="taylor@example.com", phone="555-0163",
+            vehicle="2014 Toyota Camry 2.5L",
+            message="Do you have a passenger side tail light for this car, and can I pick it up Saturday?",
+        )
+    )  # fmt: skip
+
+
+def _fill(db, user) -> int:
+    store = get_store(db)
+    _fill_store(store)
+    notify, store.notify_by_email = store.notify_by_email, False
+    added = _demo_parts(db, user)
+    _demo_orders(db, user)
+    _demo_extras(db)
+    db.flush()
+    store.notify_by_email = notify
+    return added
+
+
 def seed_demo() -> dict:
+    """Development: a full store and a login to go with it."""
     wire()
     setup_shop()
     with session_scope() as db:
         if db.scalar(select(func.count()).select_from(Part)):
             return {"ok": False, "error": "The store already has parts; demo data was not added."}
-        store = get_store(db)
-        for field, value in {
-            "name": "Ironside Auto Parts", "tagline": "New and used parts that fit the first time.",
-            "phone": "(555) 010-0199", "email": "store@example.com", "address_line1": "120 Foundry St",
-            "city": "Austin", "state": "TX", "postal_code": "78702", "timezone": "America/Chicago",
-            "tax_rate": 8.25, "tax_state": "TX",
-            "hours": {d: {"open": "08:00", "close": "18:00"} for d in ("mon", "tue", "wed", "thu", "fri")}
-            | {"sat": {"open": "09:00", "close": "14:00"}, "sun": None},
-            "pickup_instructions": "Use the side door on 3rd St and ring the bell.",
-            "about_text": "We buy, test, and sell auto parts.\n\nEvery used part is inspected, graded, "
-            "and photographed before it's listed.",
-            "returns_policy": "Return unused parts within 30 days for a refund. Parts must be clean and in "
-            "their original box. Core deposits are refunded when we receive your old part.",
-            "shipping_policy": "Orders placed before 2 PM on a weekday ship the same day.",
-        }.items():  # fmt: skip
-            setattr(store, field, value)
-        store.notify_by_email = False
+        get_store(db).name = "Ironside Auto Parts"
         user = User(
             email="demo@example.com",
             name="Demo Owner",
@@ -238,7 +264,55 @@ def seed_demo() -> dict:
         )
         db.add(user)
         db.flush()
-        _demo_parts(db, user)
-        _demo_orders(db, user)
-        store.notify_by_email = True
+        _fill(db, user)
     return {"ok": True, "login": "demo@example.com / demo-password-123"}
+
+
+def load_demo() -> dict:
+    """Fill a store that isn't open yet with samples, so it can be shown to people. Adds no
+    login, and keeps anything the owner already entered."""
+    if not get_settings().demo:
+        return {"ok": False, "error": "Turn on demo mode first (DEMO_MODE=true)."}
+    wire()
+    setup_shop()
+    with session_scope() as db:
+        if db.scalar(select(Vendor.id).where(Vendor.name.in_(SUPPLIERS))):
+            return {"ok": False, "error": "The samples are already loaded."}
+        owner = db.scalar(
+            select(User).where(User.role == "owner", User.is_active).order_by(User.id)
+        )
+        if owner is None:
+            return {"ok": False, "error": "Create the owner login first."}
+        return {"ok": True, "parts_added": _fill(db, owner)}
+
+
+def clear_demo() -> dict:
+    """Before opening: remove sample parts and every practice order. Keeps logins, settings,
+    and parts the owner added, and puts back any of their stock that practice orders used."""
+    if not get_settings().demo:
+        return {"ok": False, "error": "Only possible in demo mode, before live payments."}
+    wire()
+    with session_scope() as db:
+        sold = db.execute(
+            select(StockMovement.part_id, func.sum(StockMovement.quantity))
+            .where(StockMovement.order_id.is_not(None))
+            .group_by(StockMovement.part_id)
+        ).all()
+        for part_id, change in sold:
+            db.get(StockLevel, part_id, with_for_update=True).on_hand -= int(change)
+        db.flush()
+        db.execute(delete(StockMovement).where(StockMovement.order_id.is_not(None)))
+        orders = db.scalar(select(func.count()).select_from(Order))
+        for model in (Return, Refund, Payment, Order, Customer):
+            db.execute(delete(model))
+        db.execute(delete(OutboxEmail).where(OutboxEmail.entity_type == "order"))
+        db.execute(delete(Inquiry).where(Inquiry.email.endswith("@example.com")))
+        db.execute(delete(DocumentCounter))
+        sample = select(Vendor.id).where(Vendor.name.in_(SUPPLIERS))
+        parts = db.execute(delete(Part).where(Part.vendor_id.in_(sample))).rowcount
+        db.execute(delete(Vendor).where(Vendor.name.in_(SUPPLIERS)))
+        store = get_store(db)
+        for field, value in SAMPLE_STORE.items():
+            if getattr(store, field) == value:
+                setattr(store, field, EMPTY.get(field))
+    return {"ok": True, "parts_removed": parts, "orders_removed": orders}

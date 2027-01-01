@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.core.errors import NotFound
 from app.db import Db
-from app.modules.payments.gateway import demo_mode, verify_webhook
+from app.modules.payments.gateway import DEMO_INTENT, demo_mode, verify_webhook
 from app.modules.payments.models import Payment
 from app.modules.payments.public import Payments
 
@@ -44,9 +44,9 @@ def demo_payment(session_id: str, db: Db):
 
 @router.post("/public/demo-pay/{session_id}", status_code=204)
 def finish_demo_payment(session_id: str, data: DemoOutcome, db: Db):
-    """Development only: stands in for the customer paying, or giving up, on Stripe's page."""
+    """Development and demos: stands in for the customer paying, or giving up, on Stripe's page."""
     p = _demo_payment(db, session_id)
     if data.paid:
-        Payments(db).paid(session_id, f"demo_pi_{p.id}", p.amount_cents, None)
+        Payments(db).paid(session_id, f"{DEMO_INTENT}{p.id}", p.amount_cents, None)
     else:
         Payments(db).expired(session_id)

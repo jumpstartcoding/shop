@@ -133,6 +133,14 @@ def run(event: dict) -> dict:
         from app.seed import setup_shop
 
         return setup_shop()
+    if task == "load_demo":
+        from app.seed import load_demo
+
+        return load_demo()
+    if task == "clear_demo":
+        from app.seed import clear_demo
+
+        return clear_demo()
     return {"ok": False, "error": f"unknown task {task!r}"}
 
 

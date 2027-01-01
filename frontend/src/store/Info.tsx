@@ -172,7 +172,7 @@ export function FindOrders() {
   );
 }
 
-/** Development only: stands in for Stripe's payment page when no Stripe key is set. */
+/** Development and demos: stands in for Stripe's payment page when no Stripe key is set. */
 export function DemoPay() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
@@ -182,11 +182,11 @@ export function DemoPay() {
     onSuccess: (_, paid) => (paid ? window.location.assign(data!.return_url) : navigate("/cart")),
   });
   return (
-    <Page title="Pretend payment">
+    <Page title="Practice payment">
       <ErrorNote error={error ?? finish.error} />
       {data && (
         <>
-          <p className="mb-5">This page stands in for Stripe while the store is in development. Nobody is charged {money(data.amount_cents)}.</p>
+          <p className="mb-5">This is a practice payment page. Nobody is charged {money(data.amount_cents)}.</p>
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" busy={finish.isPending} onClick={() => finish.mutate(true)}>
               Pay {money(data.amount_cents)}

@@ -2,7 +2,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { RequireAuth } from "../lib/auth";
 import { AdminLayout } from "./AdminLayout";
 import { Dashboard } from "./Dashboard";
-import { OrderDetail } from "./OrderDetail";
+import { OrderDetail, SampleLabel } from "./OrderDetail";
 import { Orders } from "./Orders";
 import { PartEditor } from "./PartEditor";
 import { Parts } from "./Parts";
@@ -19,6 +19,14 @@ export default function AdminRoutes() {
       <Route path="login" element={<Login />} />
       <Route path="forgot" element={<Forgot />} />
       <Route path="set-password" element={<SetPassword />} />
+      <Route
+        path="orders/:id/sample-label"
+        element={
+          <RequireAuth>
+            <SampleLabel />
+          </RequireAuth>
+        }
+      />
       <Route
         element={
           <RequireAuth>

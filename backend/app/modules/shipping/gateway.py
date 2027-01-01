@@ -1,5 +1,5 @@
 """The carrier boundary. Shippo buys USPS, UPS, and FedEx labels with one account. Without a
-Shippo key, staff type in tracking numbers; outside production a pretend carrier stands in."""
+Shippo key, staff type in tracking numbers; in development and demos a pretend carrier stands in."""
 
 import json
 import secrets
@@ -193,7 +193,7 @@ class DemoCarrier:
         )
 
     def label_url(self, provider_id: str) -> str:
-        return ""  # the order page offers the packing slip instead
+        return ""  # the order page shows a sample label instead
 
     def void(self, provider_id: str) -> None:
         return None
@@ -219,7 +219,7 @@ def get_carrier() -> Carrier:
     s = get_settings()
     if s.shippo_api_token.get_secret_value():
         return _shippo()
-    if not s.is_production:
+    if s.practice_services:
         return DemoCarrier()
     raise LabelsUnavailable(
         "Buying labels isn't set up. Enter the carrier and tracking number instead."

@@ -114,7 +114,8 @@ class Payments:
         left = p.amount_cents - p.refunded_cents
         if not 0 < amount_cents <= left:
             raise Conflict(f"Up to {dollars(left)} can still be refunded.", code="refund_too_large")
-        provider_id = self.gateway.refund(
+        provider = self._gateway or gw.gateway_for(p.payment_intent)
+        provider_id = provider.refund(
             payment_intent=p.payment_intent,
             amount_cents=amount_cents,
             idempotency_key=f"refund-{p.id}-{p.refunded_cents}-{amount_cents}",

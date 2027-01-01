@@ -1,8 +1,8 @@
 """The payment provider boundary. Everything that talks to Stripe goes through here.
 
 Customers pay on Stripe's hosted page, and Stripe reports what happened through signed
-webhooks. Outside production, with no Stripe key, a pretend provider stands in so the whole
-store can be tried on a laptop.
+webhooks. In development and demo mode, with no Stripe key, a pretend provider stands in so the
+whole store can be tried.
 """
 
 import json
@@ -18,6 +18,7 @@ from app.core.errors import AppError
 # Written into Stripe metadata so events from other tools on the same Stripe account are
 # recognized and ignored.
 METADATA_SOURCE = "shop-store"
+DEMO_INTENT = "demo_pi_"
 _SHIPPING_TAX_CODE = "txcd_92010001"
 
 
@@ -202,7 +203,7 @@ class StripeGateway:
 
 
 class DemoGateway:
-    """Pretend payments for development. Its "payment page" is /demo-pay in the website."""
+    """Pretend payments for development and demos. Its "payment page" is /demo-pay in the website."""
 
     def create_checkout(self, req: CheckoutRequest) -> CheckoutSession:
         sid = f"demo_{secrets.token_urlsafe(16)}"
@@ -231,7 +232,7 @@ def _stripe_gateway() -> StripeGateway:
 
 def demo_mode() -> bool:
     s = get_settings()
-    return not s.is_production and not s.stripe_secret_key.get_secret_value()
+    return s.practice_services and not s.stripe_secret_key.get_secret_value()
 
 
 def get_gateway() -> Gateway:
@@ -242,6 +243,11 @@ def get_gateway() -> Gateway:
     if demo_mode():
         return DemoGateway()
     raise PaymentsUnavailable("Online payments aren't set up yet. Please call us to order.")
+
+
+def gateway_for(payment_intent: str) -> Gateway:
+    """Who can refund this payment. Practice payments never went through Stripe."""
+    return DemoGateway() if payment_intent.startswith(DEMO_INTENT) else get_gateway()
 
 
 def available() -> bool:
