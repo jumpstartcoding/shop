@@ -272,3 +272,11 @@ def test_reports(delivered, owner, anon, sign_in):
     assert "sales_today" not in ok(sign_in("shipping").get("/api/dashboard"))
     csv = owner.get("/api/reports/sales.csv").text.splitlines()
     assert len(csv) == 2 and ",100.00," in csv[1]
+
+
+def test_unshipped_orders_count_todays_cost(shopper, make_part, owner):
+    shopper.buy([(make_part(stock=5, cost=2000)["id"], 2)])
+    report = owner.get("/api/reports/summary").json()
+    assert report["summary"]["cost_cents"] == 4000
+    assert report["summary"]["orders_without_cost"] == 1
+    assert report["top_parts"][0]["cost_cents"] == 4000

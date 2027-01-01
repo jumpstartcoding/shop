@@ -175,7 +175,10 @@ class ShippoCarrier:
 class DemoCarrier:
     def rates(self, sender, to, parcel) -> list[Rate]:
         lb = parcel.weight_oz / 16
-        rate = lambda carrier, service, cents, days: Rate(f"demo:{carrier}:{cents}", carrier, service, cents, days)  # noqa: E731, E501
+
+        def rate(carrier, service, cents, days):
+            return Rate(f"demo:{carrier}:{cents}", carrier, service, cents, days)
+
         return [
             rate("USPS", "Ground Advantage", 650 + int(lb * 45), 4),
             rate("UPS", "Ground", 890 + int(lb * 40), 3),

@@ -1,6 +1,6 @@
 # Backups and restore
 
-Customer records, invoices, and repair history live in the Neon Postgres database. Signed PDFs, signature images, and the logo live in the S3 files bucket. Both are protected, in layers.
+Parts, stock, orders, and customers live in the Neon Postgres database. Part photos and the logo live in the S3 files bucket. Both are protected, in layers.
 
 ## What protects what
 
@@ -8,16 +8,16 @@ Customer records, invoices, and repair history live in the Neon Postgres databas
 |---|---|---|---|---|
 | Nightly dump | Entire database | Every night, 07:17 UTC (3:17 AM Eastern in summer) | Daily copies 35 days; first-of-month copies 400 days | S3 backups bucket (`daily/`, `monthly/`) |
 | Neon restore window | Entire database, to any moment | Continuous | 6 hours on the free plan (7 days on Launch) | Neon |
-| S3 versioning | Signed PDFs, signatures, logo | Every write | Current version forever; overwritten versions 30 days | S3 files bucket |
-| CSV export (Phase 5) | Your own spreadsheet copy | When you choose | Yours | Your computer |
+| S3 versioning | Part photos, logo | Every write | Current version forever; overwritten versions 30 days | S3 files bucket |
+| CSV export of parts and sales | Your own spreadsheet copy | When you choose | Yours | Your computer |
 
 The 6-hour Neon window is too short on its own: a mistake noticed the next morning is already outside it. The nightly dump is the backup you rely on.
 
 Safeguards built in:
-- The backup job checks every dump before uploading: `pg_restore` must be able to read it, and the core tables (customers, vehicles, work orders, estimates, invoices, payments, signatures, audit log) must be in it. A bad dump fails the run instead of quietly replacing a good one.
+- The backup job checks every dump before uploading: `pg_restore` must be able to read it, and the core tables (parts, stock, customers, orders, payments, refunds, audit log) must be in it. A bad dump fails the run instead of quietly replacing a good one.
 - The backup job's AWS role can **add** files to the backups bucket but cannot read, list, or delete them. A leaked GitHub token can't destroy your backups.
 - Both buckets are kept (`DeletionPolicy: Retain`) even if the AWS stack is deleted.
-- The app never deletes stored documents. Signed versions are immutable.
+- The app never deletes a photo file. Removing one only takes it off the part.
 - GitHub emails you when a scheduled backup run fails. Check that the repo owner's GitHub notification email is one you read.
 
 ## Turning on nightly backups
@@ -43,14 +43,14 @@ You need PostgreSQL client tools at least as new as the Neon server (`brew insta
 ```bash
 infra/scripts/restore.sh ~/Downloads/shop-2026-10-15T0717Z.dump "postgresql://USER:PASSWORD@HOST/restore_check?sslmode=require"
 ```
-It refuses to run if the target database already has tables, then prints the schema version and record counts (customers, vehicles, work orders, invoices, payments) and the newest invoice date. Check those look right.
+It refuses to run if the target database already has tables, then prints the schema version and record counts (customers, parts, orders, payments) and the newest order date. Check those look right.
 
 ### 4. Switch the app over
 Pick one:
 - **Replace the database's contents** (keeps the same connection string): in Neon, rename the broken database to `shop_broken` and `restore_check` to the original name (`neondb` by default). Then restart the API (see "Restarting the API" in DEPLOYMENT.md).
 - **Point the app at the restored database:** update `DATABASE_URL` in Parameter Store and in the GitHub secret to the `restore_check` connection string, then restart the API.
 
-Then open the site, sign in, and check a recent customer and invoice. Keep the broken copy for a few days in case something needs to be copied across.
+Then open the site, sign in, and check a recent order and a stock count. Keep the broken copy for a few days in case something needs to be copied across.
 
 ### Recent mistakes (within 6 hours)
 Neon can rewind to any moment in the restore window: Neon console → **Restore** → choose a time just before the mistake. That's quicker and loses less than the nightly dump. Neon keeps a backup branch of the pre-restore state.
@@ -60,4 +60,4 @@ In the S3 console, open the files bucket, turn on **Show versions**, find the fi
 
 ## Practice once
 
-Do a full restore into `restore_check` once after going live, then delete that database. A backup that has never been restored is a guess. This procedure was rehearsed during development: a dump of the demo data was verified, restored into an empty database (all record counts matched, schema at the current version, app's go-live checks passed against it), and the script correctly refused a second restore into the now non-empty database.
+Do a full restore into `restore_check` once after going live, then delete that database. A backup that has never been restored is a guess.

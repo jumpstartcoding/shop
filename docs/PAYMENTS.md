@@ -1,32 +1,37 @@
 # Online payments (Stripe)
 
-Customers pay invoices on Stripe's hosted Checkout page: cards, plus Apple Pay and Google Pay on supported devices. Card numbers never touch this app. The app stores only Stripe's payment intent and checkout session ids, so refunds can be matched and you can look a payment up in the Stripe dashboard.
+Customers pay on Stripe's hosted page with a card, Apple Pay, or Google Pay. Card numbers never reach this app. It stores only Stripe's ids, so refunds can be matched and you can look a payment up.
 
-Without Stripe keys the app works normally; invoice links just tell customers to call or pay at the shop.
+Without Stripe keys the site still works as a catalog, but nobody can check out.
 
 ## How a payment flows
 
-1. You send an invoice link (Invoices, **Send to customer**).
-2. The customer opens it, chooses the full balance or a partial amount (minimum $1.00), and taps **Pay with card**.
-3. The app creates a Stripe Checkout Session for that amount and sends them to Stripe.
-4. When the payment succeeds, Stripe sends a **signed webhook**. Only the webhook records the payment. The page the customer returns to just waits for it, then shows "Payment received" with a receipt.
-5. The invoice's paid amount and status update, a PDF receipt is emailed to the customer, and the Today screen shows the payment.
+1. The customer checks out. In one step the app prices the cart again, holds the parts, and opens a Stripe page that lasts about 30 minutes.
+2. The customer pays on Stripe.
+3. Stripe sends a **signed webhook**. Only this marks the order paid, gives it a number, and sends the confirmation.
+4. If nobody pays, the order expires and the parts go back on sale.
 
 Safeguards:
-- Every webhook signature is verified (HMAC-SHA256, 5-minute tolerance). Unsigned, tampered, or replayed-late requests are rejected.
-- Each Stripe event id is stored in the same database transaction as the payment, with the invoice row locked. Retries, duplicates, and simultaneous deliveries record a payment exactly once.
-- If processing fails, the whole transaction rolls back and Stripe retries automatically.
-- If two payments overlap (two tabs) or a payment arrives for a voided invoice, the money is recorded (it was really taken) and the invoice is flagged **overpaid** on the Today screen with a prompt to refund the difference. The shop is emailed.
-- A double tap on **Pay** within a minute reuses the same Stripe session (idempotency key).
+- Webhook signatures are checked, with a 5-minute limit. Each event is recorded once, in the same transaction as what it changed, so repeats do nothing. If anything fails, it all rolls back and Stripe tries again.
+- A double tap on the pay button gives the same order, not two.
+- If a payment arrives after the hold ended, the order goes ahead when the parts are still there. When they aren't, it's flagged on the **Today** screen and emailed to you, so you can refund or restock.
 
 ## Refunds
 
-From the invoice, tap **Refund** on a payment and enter an amount (partial or full) and a reason.
-- **Online payments** are refunded to the customer's card through Stripe. Stripe usually returns the money in 5 to 10 business days and does not refund its processing fee. If Stripe refuses, nothing in the app changes and you're told no money was moved.
-- **Cash, check, or card-terminal payments** are recorded as refunded; hand the money back yourself.
-- Refunds made directly in the Stripe dashboard are picked up by the `charge.refunded` webhook and applied to the invoice automatically.
+- **Cancel order** refunds everything and puts the parts back.
+- **Refund part of it** sends back any amount, for example for a late delivery.
+- **Returns** work out the refund from what came back, including core deposits and tax.
+- A refund made in the Stripe dashboard shows up on the order by itself.
 
-Card disputes (`charge.dispute.created`) are recorded on the invoice and emailed to the shop. Respond to them in the Stripe dashboard; Stripe charges a dispute fee.
+Stripe keeps its processing fee on refunds, and banks take 5 to 10 business days. Disputes are flagged and emailed to you. Answer them in Stripe.
+
+## Sales tax
+
+Set this in **Store settings → Sales tax**:
+- **One rate, in one state.** Right when you only have to collect at home. Orders to other states aren't taxed.
+- **Every state, worked out by Stripe Tax.** Turn on Stripe Tax and add your registrations in Stripe first. Stripe charges for it.
+
+Selling into other states can mean registering there once you pass their sales limits. **Reports → Sales tax by state** shows where you stand. Ask an accountant; this isn't tax advice.
 
 ## Setup
 
@@ -34,7 +39,7 @@ Card disputes (`charge.dispute.created`) are recorded on the invoice and emailed
 Sign up at stripe.com and complete business verification. Stay in **test mode** until everything works.
 
 ### 2. Add the keys
-In the Stripe dashboard, open **Developers → API keys** and copy the secret key (`sk_test_...` in test mode). A restricted key also works if it has write access to Checkout Sessions and Refunds.
+In the Stripe dashboard, open **Developers → API keys** and copy the secret key (`sk_test_...` in test mode). A restricted key also works if it has write access to Checkout Sessions and Refunds, and can read webhook endpoints.
 
 Set in the backend environment (SSM Parameter Store in production, `backend/.env` locally):
 ```
@@ -47,18 +52,17 @@ In **Developers → Webhooks**, add an endpoint:
 - URL: `https://YOUR-DOMAIN/api/webhooks/stripe`
 - Events:
   - `checkout.session.completed`
-  - `checkout.session.async_payment_succeeded`
-  - `checkout.session.async_payment_failed`
+  - `checkout.session.expired`
   - `charge.refunded`
   - `charge.dispute.created`
+  - `refund.failed`
 
 Copy the endpoint's **signing secret** into `STRIPE_WEBHOOK_SECRET`.
 
-### 4. Turn it on
-In the app, **Settings → Online payments** shows whether Stripe is connected and in which mode. Leave **Let customers pay invoices online** checked.
+### 4. Test, then go live
+Restart the API and run the go-live checks (DEPLOYMENT.md). Order something with card `4242 4242 4242 4242`, any future expiry, and any CVC. Check the confirmation email and try a refund. Then switch Stripe to live mode, create live keys and a live webhook, and replace both values.
 
-### 5. Test, then go live
-Pay a test invoice with card `4242 4242 4242 4242`, any future expiry, any CVC. Check that the invoice updates, the receipt email arrives, and a refund works. Then switch the dashboard to live mode, create live keys and a live webhook endpoint, and replace both values. Settings will show **live mode**.
+To pause sales at any time, turn off **Take orders online** in Store settings.
 
 ## Local development
 
@@ -71,6 +75,6 @@ The CLI prints a `whsec_...` secret; put it in `backend/.env` as `STRIPE_WEBHOOK
 
 ## Costs
 
-Stripe's standard US pricing is **2.9% + 30¢ per successful card payment**, deducted before payout. Cards issued outside the US add 1.5%. Disputes cost $15 each. There is no monthly fee. Cash and checks recorded in the app cost nothing.
+Stripe's standard US pricing is **2.9% + 30¢ per successful card payment**, deducted before payout. Cards issued outside the US add 1.5%. Disputes cost $15 each. There is no monthly fee.
 
 Some states restrict or regulate card surcharges, so the app does not add a fee to the customer's total. If you want to pass fees on, check your state's rules first.
