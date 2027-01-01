@@ -22,10 +22,9 @@ pg_restore --no-owner --no-privileges --exit-on-error --dbname="$target" "$dump"
 psql "$target" -At <<'SQL'
 select 'schema version: ' || version_num from alembic_version;
 select 'customers: ' || count(*) from customers;
-select 'vehicles: ' || count(*) from vehicles;
-select 'work orders: ' || count(*) from work_orders;
-select 'invoices: ' || count(*) from invoices;
+select 'parts: ' || count(*) from parts;
+select 'orders: ' || count(*) from orders;
 select 'payments: ' || count(*) from payments;
-select 'newest invoice: ' || coalesce(max(created_at)::text, 'none') from invoices;
+select 'newest order: ' || coalesce(max(placed_at)::text, 'none') from orders;
 SQL
 echo "Restore finished."

@@ -107,6 +107,7 @@ Resources:
                   - logs:*
                   - cloudwatch:*
                   - sns:*
+                  - sqs:*
                   - ses:*
                   - acm:*
                   - route53:GetHostedZone

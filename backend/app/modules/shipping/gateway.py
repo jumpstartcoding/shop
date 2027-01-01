@@ -175,16 +175,19 @@ class ShippoCarrier:
 class DemoCarrier:
     def rates(self, sender, to, parcel) -> list[Rate]:
         lb = parcel.weight_oz / 16
+        rate = lambda carrier, service, cents, days: Rate(f"demo:{carrier}:{cents}", carrier, service, cents, days)  # noqa: E731, E501
         return [
-            Rate("demo_ground", "USPS", "Ground Advantage", 650 + int(lb * 45), 4),
-            Rate("demo_ups", "UPS", "Ground", 890 + int(lb * 40), 3),
-            Rate("demo_2day", "FedEx", "2Day", 2150 + int(lb * 110), 2),
+            rate("USPS", "Ground Advantage", 650 + int(lb * 45), 4),
+            rate("UPS", "Ground", 890 + int(lb * 40), 3),
+            rate("FedEx", "2Day", 2150 + int(lb * 110), 2),
         ]
 
     def buy(self, rate_id: str) -> Label:
+        _, carrier, cents = rate_id.split(":")
         number = f"9400{secrets.randbelow(10**18):018d}"
-        carrier = {"demo_ups": "UPS", "demo_2day": "FedEx"}.get(rate_id, "USPS")
-        return Label(f"demo_{secrets.token_hex(8)}", carrier, "Demo label", number, None, 895)
+        return Label(
+            f"demo_{secrets.token_hex(8)}", carrier, "Demo label", number, None, int(cents)
+        )
 
     def label_url(self, provider_id: str) -> str:
         return ""  # the order page offers the packing slip instead

@@ -18,8 +18,8 @@ pg_dump "$url" --format=custom --compress=9 --no-owner --no-privileges --file="$
 
 # A dump that pg_restore can list is structurally sound; check the core tables are in it.
 toc="$(pg_restore --list "$out")"
-for table in businesses customers vehicles work_orders estimates invoices payments \
-  document_versions authorizations audit_logs alembic_version; do
+for table in store users parts fitments stock_levels stock_movements customers orders \
+  order_items payments refunds shipments audit_logs alembic_version; do
   if ! grep -q "TABLE DATA public ${table} " <<<"$toc"; then
     echo "Backup check failed: table ${table} is missing from the dump." >&2
     exit 1

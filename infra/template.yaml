@@ -1,8 +1,8 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Shop app: website on S3 + CloudFront, API on one Lambda function (container image)
-  behind CloudFront, files and backups in S3, email through SES, nightly upkeep, error
-  alarms. Database is Neon Postgres (outside AWS). Deployed by .github/workflows/deploy.yml;
+  Parts store: website on S3 + CloudFront, API on a Lambda function (container image)
+  behind CloudFront, an SQS queue with a worker function for email, photos and backups in
+  S3, email through SES, scheduled upkeep, error alarms. Database is Neon Postgres (outside AWS). Deployed by .github/workflows/deploy.yml;
   see docs/DEPLOYMENT.md.
 
 Parameters:
@@ -17,7 +17,7 @@ Parameters:
     Type: String
     Default: ""
     Description: >-
-      Site address without https://, e.g. ridgelineauto.com or www.ridgelineauto.com.
+      Site address without https://, e.g. yourstore.com or www.yourstore.com.
       Leave empty to use the CloudFront address until you have a domain.
   HostedZoneId:
     Type: String
@@ -35,8 +35,8 @@ Parameters:
     Type: String
     Default: ""
     Description: >-
-      Address customer emails come from, e.g. service@ridgelineauto.com. Its domain is
-      set up in Amazon SES. Emails show the shop name from Settings.
+      Address customer emails come from, e.g. orders@yourstore.com. Its domain is
+      set up in Amazon SES. Emails show the store name from Settings.
   CreateEmailIdentity:
     Type: String
     Default: "true"
@@ -143,6 +143,15 @@ Resources:
             Action: s3:*
             Resource: [!GetAtt FilesBucket.Arn, !Sub "${FilesBucket.Arn}/*"]
             Condition: { Bool: { aws:SecureTransport: "false" } }
+          # Part photos and the logo only; shipping labels and anything else stay private.
+          - Sid: CloudFrontReadMedia
+            Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub "${FilesBucket.Arn}/media/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
 
   BackupsBucket:
     Type: AWS::S3::Bucket
@@ -224,7 +233,27 @@ Resources:
             Resource: [!GetAtt SiteBucket.Arn, !Sub "${SiteBucket.Arn}/*"]
             Condition: { Bool: { aws:SecureTransport: "false" } }
 
-  # ---------------------------------------------------------------- API
+  # ---------------------------------------------------------------- queue
+
+  # Work that shouldn't make a customer wait, such as sending email. A message that fails
+  # five times moves to the dead-letter queue, which raises an alarm.
+  JobQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 345600 # 4 days
+      VisibilityTimeout: 720 # six times the worker's timeout, as AWS recommends
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 5
+
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600 # 14 days
+
+  # ---------------------------------------------------------------- API and worker
 
   ApiLogGroup:
     Type: AWS::Logs::LogGroup
@@ -254,6 +283,14 @@ Resources:
                 Effect: Allow
                 Action: [s3:GetObject, s3:PutObject]
                 Resource: !Sub "${FilesBucket.Arn}/*"
+              - Sid: SitePage # product pages are built from the website's index.html
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "${SiteBucket.Arn}/index.html"
+              - Sid: Queue
+                Effect: Allow
+                Action: [sqs:SendMessage, sqs:ReceiveMessage, sqs:DeleteMessage, sqs:GetQueueAttributes]
+                Resource: !GetAtt JobQueue.Arn
               - Sid: Email
                 Effect: Allow
                 Action: [ses:SendEmail, ses:SendRawEmail]
@@ -281,7 +318,7 @@ Resources:
   ApiFunction:
     Type: AWS::Lambda::Function
     Properties:
-      Description: Shop API (FastAPI) and scheduled tasks
+      Description: Store API (FastAPI)
       PackageType: Image
       Code: { ImageUri: !Ref ImageUri }
       Architectures: [x86_64]
@@ -302,9 +339,48 @@ Resources:
           PUBLIC_BASE_URL: !If [HasDomain, !Sub "https://${DomainName}", ""]
           STORAGE_BACKEND: s3
           FILES_BUCKET: !Ref FilesBucket
+          SITE_BUCKET: !Ref SiteBucket
+          JOB_QUEUE_URL: !Ref JobQueue
           EMAIL_BACKEND: ses
           EMAIL_FROM: !Ref EmailFromAddress
           LOG_LEVEL: !Ref LogLevel
+
+  # Same image and settings as the API; only what starts it differs.
+  WorkerFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: Queued email and scheduled upkeep
+      PackageType: Image
+      Code: { ImageUri: !Ref ImageUri }
+      Architectures: [x86_64]
+      MemorySize: 512
+      Timeout: 120
+      Role: !GetAtt ApiFunctionRole.Arn
+      LoggingConfig:
+        LogGroup: !Ref ApiLogGroup
+        LogFormat: Text
+      Environment:
+        Variables:
+          ENVIRONMENT: production
+          SSM_PREFIX: !Ref SsmPrefix
+          ORIGIN_SECRET: !Ref OriginSecret
+          PUBLIC_BASE_URL: !If [HasDomain, !Sub "https://${DomainName}", ""]
+          STORAGE_BACKEND: s3
+          FILES_BUCKET: !Ref FilesBucket
+          SITE_BUCKET: !Ref SiteBucket
+          JOB_QUEUE_URL: !Ref JobQueue
+          EMAIL_BACKEND: ses
+          EMAIL_FROM: !Ref EmailFromAddress
+          LOG_LEVEL: !Ref LogLevel
+
+  WorkerQueueMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt JobQueue.Arn
+      FunctionName: !Ref WorkerFunction
+      BatchSize: 5
+      FunctionResponseTypes: [ReportBatchItemFailures]
+      ScalingConfig: { MaximumConcurrency: 2 } # leaves the account's capacity for shoppers
 
   ApiFunctionUrl:
     Type: AWS::Lambda::Url
@@ -331,21 +407,40 @@ Resources:
       Principal: "*"
       InvokedViaFunctionUrl: true
 
+  HourlyRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Hourly upkeep (unsent email, expired checkouts, cart reminders)
+      ScheduleExpression: rate(1 hour)
+      State: ENABLED
+      Targets:
+        - Id: worker
+          Arn: !GetAtt WorkerFunction.Arn
+          Input: '{"task": "hourly"}'
+
+  HourlyPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref WorkerFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt HourlyRule.Arn
+
   NightlyRule:
     Type: AWS::Events::Rule
     Properties:
-      Description: Nightly upkeep (overdue invoices); 09:30 UTC is 5:30 AM Eastern
+      Description: Low-stock email and cleanup of old sessions; 09:30 UTC is 5:30 AM Eastern
       ScheduleExpression: cron(30 9 * * ? *)
       State: ENABLED
       Targets:
-        - Id: api
-          Arn: !GetAtt ApiFunction.Arn
+        - Id: worker
+          Arn: !GetAtt WorkerFunction.Arn
           Input: '{"task": "nightly"}'
 
   NightlyPermission:
     Type: AWS::Lambda::Permission
     Properties:
-      FunctionName: !Ref ApiFunction
+      FunctionName: !Ref WorkerFunction
       Action: lambda:InvokeFunction
       Principal: events.amazonaws.com
       SourceArn: !GetAtt NightlyRule.Arn
@@ -371,7 +466,7 @@ Resources:
         SigningBehavior: always
         SigningProtocol: sigv4
 
-  # Sends every non-file path (/admin/..., /d/<token>, /book) to the single-page app.
+  # Sends every non-file path (/admin/..., /shop, /order/<token>) to the single-page app.
   # Error-page rewrites can't be used: they would also replace the API's JSON 404s.
   SpaRouterFunction:
     Type: AWS::CloudFront::Function
@@ -392,7 +487,7 @@ Resources:
         }
 
   # Tells the API who the visitor is. Overwrites anything the visitor sent, so the app
-  # can trust it for rate limits and the signature audit trail.
+  # can trust it for rate limits.
   ApiViewerFunction:
     Type: AWS::CloudFront::Function
     Properties:
@@ -426,7 +521,7 @@ Resources:
             ContentSecurityPolicy: >-
               default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
               img-src 'self' data: blob:; font-src 'self'; connect-src 'self';
-              frame-src https://www.google.com; object-src 'none'; base-uri 'self';
+              frame-src 'none'; object-src 'none'; base-uri 'self';
               form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
         CustomHeadersConfig:
           Items:
@@ -447,6 +542,23 @@ Resources:
           ContentTypeOptions: { Override: true }
           FrameOptions: { FrameOption: DENY, Override: true }
           ReferrerPolicy: { ReferrerPolicy: same-origin, Override: true }
+
+  # For pages and data that are the same for everyone. The app says how long with
+  # Cache-Control (about a minute), so a busy day reaches the database once a minute per page.
+  PublicCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: !Sub "${AWS::StackName}-public"
+        MinTTL: 0
+        DefaultTTL: 0
+        MaxTTL: 86400
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingBrotli: true
+          EnableAcceptEncodingGzip: true
+          CookiesConfig: { CookieBehavior: none }
+          HeadersConfig: { HeaderBehavior: none }
+          QueryStringsConfig: { QueryStringBehavior: all }
 
   Distribution:
     Type: AWS::CloudFront::Distribution
@@ -475,6 +587,11 @@ Resources:
             OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id
             S3OriginConfig:
               OriginAccessIdentity: ""
+          - Id: files
+            DomainName: !GetAtt FilesBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
           - Id: api
             DomainName: !Select [2, !Split ["/", !GetAtt ApiFunctionUrl.FunctionUrl]]
             CustomOriginConfig:
@@ -497,7 +614,55 @@ Resources:
           FunctionAssociations:
             - EventType: viewer-request
               FunctionARN: !GetAtt SpaRouterFunction.FunctionMetadata.FunctionARN
-        CacheBehaviors:
+        CacheBehaviors: # first match wins
+          - PathPattern: /api/public/catalog/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: !Ref PublicCachePolicy
+            ResponseHeadersPolicyId: !Ref ApiHeadersPolicy
+          - PathPattern: /api/public/store
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: !Ref PublicCachePolicy
+            ResponseHeadersPolicyId: !Ref ApiHeadersPolicy
+          - PathPattern: /parts/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: !Ref PublicCachePolicy
+            ResponseHeadersPolicyId: !Ref SiteHeadersPolicy
+          - PathPattern: /sitemap.xml
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: !Ref PublicCachePolicy
+            ResponseHeadersPolicyId: !Ref SiteHeadersPolicy
+          - PathPattern: /robots.txt
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: !Ref PublicCachePolicy
+            ResponseHeadersPolicyId: !Ref SiteHeadersPolicy
+          - PathPattern: /media/*
+            TargetOriginId: files
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+            ResponseHeadersPolicyId: !Ref SiteHeadersPolicy
           - PathPattern: /api/*
             TargetOriginId: api
             ViewerProtocolPolicy: https-only
@@ -599,7 +764,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Condition: HasAlerts
     Properties:
-      AlarmDescription: The shop app logged an error. Check the API log group.
+      AlarmDescription: The store app logged an error. Check the API log group.
       Namespace: !Sub "Shop/${AWS::StackName}"
       MetricName: AppErrors
       Statistic: Sum
@@ -614,11 +779,43 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Condition: HasAlerts
     Properties:
-      AlarmDescription: The API function crashed, timed out, or a scheduled task failed.
+      AlarmDescription: The API function crashed or timed out.
       Namespace: AWS/Lambda
       MetricName: Errors
       Dimensions: [{ Name: FunctionName, Value: !Ref ApiFunction }]
       Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  WorkerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlerts
+    Properties:
+      AlarmDescription: The worker crashed or timed out, or a scheduled task failed.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref WorkerFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  DeadLetterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlerts
+    Properties:
+      AlarmDescription: A queued job failed five times and was set aside. See docs/DEPLOYMENT.md, Troubleshooting.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{ Name: QueueName, Value: !GetAtt DeadLetterQueue.QueueName }]
+      Statistic: Maximum
       Period: 300
       EvaluationPeriods: 1
       Threshold: 1
@@ -717,6 +914,10 @@ Outputs:
     Value: !GetAtt BackupRole.Arn
   ApiFunctionName:
     Value: !Ref ApiFunction
+  WorkerFunctionName:
+    Value: !Ref WorkerFunction
+  DeadLetterQueueUrl:
+    Value: !Ref DeadLetterQueue
   ApiLogGroupName:
     Value: !Ref ApiLogGroup
   EmailDkimRecords:
