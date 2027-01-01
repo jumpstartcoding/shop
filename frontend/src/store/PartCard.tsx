@@ -25,15 +25,15 @@ export function stockWords(available: number): { text: string; className: string
 export function PartTile({ part }: { part: PartCard }) {
   const stock = stockWords(part.available);
   return (
-    <li className="group relative flex flex-col overflow-hidden rounded-lg border border-line bg-sheet transition-colors hover:border-steel">
-      <div className="aspect-4/3 overflow-hidden bg-concrete">
+    <li className="group relative flex overflow-hidden min-[520px]:flex-col rounded-lg border border-line bg-sheet transition-colors hover:border-steel">
+      <div className="w-32 shrink-0 overflow-hidden bg-concrete min-[520px]:aspect-4/3 min-[520px]:w-auto">
         {part.thumb_url ? (
-          <img src={part.thumb_url} alt="" loading="lazy" className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
+          <img src={part.thumb_url} alt="" loading="lazy" className="h-full min-h-32 w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
         ) : (
-          <span className="grid size-full place-items-center text-steel-3">No photo yet</span>
+          <span className="grid size-full place-items-center text-center text-steel-2">No photo yet</span>
         )}
       </div>
-      <div className="flex flex-1 flex-col gap-1 p-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-1 p-3 min-[520px]:p-4">
         <p className="text-[15px] text-steel-2">{[part.brand, part.part_number].filter(Boolean).join(" · ") || part.sku}</p>
         <h3 className="text-lg leading-snug font-semibold">
           <Link to={`/parts/${part.slug}`} className="after:absolute after:inset-0">
@@ -52,7 +52,7 @@ export function PartTile({ part }: { part: PartCard }) {
 
 export function PartGrid({ parts }: { parts: PartCard[] }) {
   return (
-    <ul className="grid gap-4 min-[520px]:grid-cols-2 lg:grid-cols-4">
+    <ul className="grid gap-3 min-[520px]:grid-cols-2 lg:grid-cols-4">
       {parts.map((p) => (
         <PartTile key={p.id} part={p} />
       ))}

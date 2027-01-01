@@ -89,7 +89,7 @@ export function Shop() {
             {data.items.length === 0 ? (
               <Nothing q={query.q} fit={Boolean(fit)} onEvery={() => set({ all: "1" })} onClear={applied.length ? () => set(Object.fromEntries(applied.map((k) => [k, null]))) : undefined} />
             ) : (
-              <ul className="grid gap-4 min-[520px]:grid-cols-2 xl:grid-cols-3">
+              <ul className="grid gap-3 min-[520px]:grid-cols-2 xl:grid-cols-3">
                 {data.items.map((p) => (
                   <PartTile key={p.id} part={p} />
                 ))}

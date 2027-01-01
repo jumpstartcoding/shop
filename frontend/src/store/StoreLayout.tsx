@@ -14,7 +14,9 @@ export function useStore() {
 export function StoreLayout() {
   const store = useStore();
   const { pathname } = useLocation();
-  useEffect(() => window.scrollTo(0, 0), [pathname]);
+  useEffect(() => {
+    window.scrollTo(0, 0); // returns a promise in newer browsers, so it must not be the effect's result
+  }, [pathname]);
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -160,7 +162,7 @@ function Footer({ store }: { store: PublicStore }) {
           )}
         </div>
         <div>
-          <p className="font-semibold">Hours</p>
+          {hoursLines(store.hours).length > 0 && <p className="font-semibold">Hours</p>}
           {hoursLines(store.hours).map(([day, text]) => (
             <p key={day} className="flex gap-3 text-white/80">
               <span className="w-20">{day}</span>
@@ -191,9 +193,11 @@ function Footer({ store }: { store: PublicStore }) {
           <Link to="/policies#privacy" className={link}>
             Privacy
           </Link>
-          <Link to="/policies#terms" className={link}>
-            Terms
-          </Link>
+          {store.terms_text && (
+            <Link to="/policies#terms" className={link}>
+              Terms
+            </Link>
+          )}
           <Link to="/admin" className={link}>
             Staff sign in
           </Link>

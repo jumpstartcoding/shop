@@ -50,7 +50,7 @@ type Summary = {
 type Report = {
   summary: Summary;
   by_day: DayTotal[];
-  top_parts: { part_id: number; sku: string; name: string; units: number; revenue_cents: number; cost_cents: number | null }[];
+  top_parts: { part_id: number; sku: string; name: string; units: number; revenue_cents: number; cost_cents: number }[];
   tax_by_state: { state: string; orders: number; sales_cents: number; tax_cents: number }[];
 };
 
@@ -73,7 +73,7 @@ function Results({ data: { summary: s, by_day, top_parts, tax_by_state }, period
     ["Core deposits taken", s.cores_cents],
     ["Shipping charged", s.shipping_cents],
     ["Refunds", -s.refunds_cents],
-    ["Cost of parts shipped", -s.cost_cents],
+    ["Cost of parts", -s.cost_cents],
     ["Shipping labels", -s.labels_cents],
     ["Other expenses", -s.expenses_cents],
   ];
@@ -97,7 +97,7 @@ function Results({ data: { summary: s, by_day, top_parts, tax_by_state }, period
           </dl>
           <p className="border-t border-line px-4 py-3 text-[15px] text-steel-2">
             {plural(s.orders, "order")}. {money(s.tax_cents)} of sales tax was collected and isn't counted as income.
-            {s.orders_without_cost > 0 && ` ${plural(s.orders_without_cost, "order hasn't", "orders haven't")} shipped yet, so the cost of those parts isn't in here.`}
+            {s.orders_without_cost > 0 && ` ${plural(s.orders_without_cost, "order hasn't", "orders haven't")} shipped yet, so the cost of those parts is today's average.`}
           </p>
         </Sheet>
         <Sheet title="Sales">
@@ -129,7 +129,7 @@ function Results({ data: { summary: s, by_day, top_parts, tax_by_state }, period
                     </td>
                     <td className="num text-right text-xl">{p.units}</td>
                     <td className="num text-right text-xl">{money(p.revenue_cents)}</td>
-                    <td className="num text-right text-xl">{p.cost_cents === null ? "Not shipped" : money(p.revenue_cents - p.cost_cents)}</td>
+                    <td className="num text-right text-xl">{money(p.revenue_cents - p.cost_cents)}</td>
                   </tr>
                 ))}
               </tbody>

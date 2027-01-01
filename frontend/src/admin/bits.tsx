@@ -8,13 +8,13 @@ export function SearchField({ value, placeholder, onSearch }: { value: string; p
   return (
     <form
       role="search"
-      className="flex gap-2"
+      className="flex min-w-0 gap-2"
       onSubmit={(e) => {
         e.preventDefault();
         onSearch(text.trim());
       }}
     >
-      <input type="search" aria-label="Search" placeholder={placeholder} className="field w-72 max-w-full" value={text} onChange={(e) => setText(e.target.value)} />
+      <input type="search" aria-label="Search" placeholder={placeholder} className="field w-72 min-w-0" value={text} onChange={(e) => setText(e.target.value)} />
       <Button type="submit">Search</Button>
     </form>
   );

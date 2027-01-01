@@ -17,6 +17,9 @@ from app.modules.shipping.models import Shipment
 from app.modules.store.models import Inquiry
 from app.modules.store.public import get_store, store_today
 
+# What a sold part cost: fixed when it shipped, and today's average until then.
+UNIT_COST = func.coalesce(OrderItem.unit_cost_cents, StockLevel.average_cost_cents, 0)
+
 
 class Reports:
     def __init__(self, db: Session):
@@ -118,8 +121,8 @@ class Reports:
     # ------------------------------------------------------------------ money
 
     def summary(self, start: date, end: date) -> dict:
-        """Income statement for a period. Sales count on the day they were paid; the cost of a
-        part counts with its order once it has left the building."""
+        """Income statement for a period. Sales count on the day they were paid, and so does the
+        cost of the parts: what they cost when they shipped, or today's average until then."""
         placed = self._placed(start, end)
         goods, cores, shipping, tax, orders = self.db.execute(
             select(
@@ -129,9 +132,12 @@ class Reports:
         ).one()  # fmt: skip
         cost, unshipped = self.db.execute(
             select(
-                func.coalesce(func.sum(OrderItem.quantity * OrderItem.unit_cost_cents), 0),
+                func.coalesce(func.sum(OrderItem.quantity * UNIT_COST), 0),
                 func.count(func.distinct(case((OrderItem.unit_cost_cents.is_(None), Order.id)))),
-            ).join(Order, Order.id == OrderItem.order_id).where(*placed, Order.status != "cancelled")
+            )
+            .join(Order, Order.id == OrderItem.order_id)
+            .outerjoin(StockLevel, StockLevel.part_id == OrderItem.part_id)
+            .where(*placed, Order.status != "cancelled")
         ).one()  # fmt: skip
         a, b = self._bounds(start, end)
         refunds = self._sum(Refund.amount_cents, Refund.created_at >= a, Refund.created_at < b)
@@ -167,9 +173,10 @@ class Reports:
             select(
                 OrderItem.part_id, func.max(OrderItem.sku).label("sku"), func.max(OrderItem.name).label("name"),
                 func.sum(OrderItem.quantity).label("units"), revenue.label("revenue_cents"),
-                func.sum(OrderItem.quantity * OrderItem.unit_cost_cents).label("cost_cents"),
+                func.sum(OrderItem.quantity * UNIT_COST).label("cost_cents"),
             )
             .join(Order, Order.id == OrderItem.order_id)
+            .outerjoin(StockLevel, StockLevel.part_id == OrderItem.part_id)
             .where(*self._placed(start, end), Order.status != "cancelled")
             .group_by(OrderItem.part_id).order_by(revenue.desc()).limit(limit)
         )  # fmt: skip

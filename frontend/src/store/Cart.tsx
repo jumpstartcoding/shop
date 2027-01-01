@@ -80,7 +80,7 @@ function Line({ line, wanted }: { line: QuoteLine; wanted: number }) {
     <li className="flex gap-4 p-4">
       <Thumb src={line.thumb_url ?? null} className="size-20" />
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap justify-between gap-x-4">
+        <div className="flex justify-between gap-x-4">
           <p className="font-semibold">{line.slug ? <Link to={`/parts/${line.slug}`}>{line.name}</Link> : "Unavailable part"}</p>
           {line.price_cents !== undefined && <p className="num text-xl font-semibold">{money(line.price_cents * (line.quantity || wanted))}</p>}
         </div>

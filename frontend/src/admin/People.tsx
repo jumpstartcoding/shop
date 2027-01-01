@@ -37,9 +37,7 @@ export function Customers() {
                     <th scope="col">Last order</th>
                     <th scope="col" className="text-right">Orders</th>
                     <th scope="col" className="text-right">Spent</th>
-                    <th scope="col">
-                      <span className="sr-only">Notes</span>
-                    </th>
+                    <th scope="col" aria-label="Notes" />
                   </tr>
                 </thead>
                 <tbody>

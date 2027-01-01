@@ -42,10 +42,14 @@ export function Policies() {
     store.shipping_policy ??
     `Standard shipping is ${money(store.ship_flat_cents)}${store.ship_free_over_cents !== null ? `, and free on orders over ${money(store.ship_free_over_cents)}` : ""}. Heavy parts and deliveries to Alaska and Hawaii cost more; your cart shows the price before you pay.`;
   const returns = store.returns_policy ?? `You can ask to return unused parts within ${store.return_window_days} days of delivery, from your order page.`;
+  // True of what this site does; a store with its own policy text replaces it in Settings.
+  const privacy =
+    store.privacy_policy ??
+    "We keep your name, contact details, address, and order history so we can send your order and handle returns. Stripe takes your payment, so we never see your card number. We share your address with the carrier that delivers your order, and we don't sell your information. To see or delete what we hold, contact us.";
   const sections: [string, string, string | null][] = [
     ["shipping", "Shipping", shipping],
     ["returns", "Returns", returns],
-    ["privacy", "Privacy", store.privacy_policy],
+    ["privacy", "Privacy", privacy],
     ["terms", "Terms", store.terms_text],
   ];
   return (

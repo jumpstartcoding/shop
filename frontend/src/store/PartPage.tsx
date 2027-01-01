@@ -45,8 +45,8 @@ export function PartPage() {
         )}
       </nav>
       <div className="grid gap-8 lg:grid-cols-[1.15fr_1fr] lg:gap-12">
-        <Gallery key={part.id} part={part} />
-        <Buy key={part.id} part={part} />
+        <Gallery key={`photos-${part.id}`} part={part} />
+        <Buy key={`buy-${part.id}`} part={part} />
       </div>
       <Details part={part} />
       {part.related.length > 0 && (

@@ -47,7 +47,7 @@ export function VehicleForm({ onDone, dark }: { onDone: (v: Vehicle) => void; da
   return (
     <form onSubmit={submit} className="space-y-3">
       {vin === null ? (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-2 gap-3">
           <label className={label}>
             Year
             <select

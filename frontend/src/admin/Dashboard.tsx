@@ -64,7 +64,7 @@ export function Dashboard() {
             <Stat
               label="Last 7 days"
               value={money(data.sales_week.total_cents)}
-              sub={`${plural(data.sales_week.orders, "order")}${change === null ? "" : `, ${change >= 0 ? "up" : "down"} ${Math.abs(change)}% on the week before`}`}
+              sub={`${plural(data.sales_week.orders, "order")}${change === null || change > 300 ? "" : `, ${change >= 0 ? "up" : "down"} ${Math.abs(change)}% on the week before`}`}
             />
             <Stat label="Stock at cost" value={money(data.stock.value_cents)} sub={`${plural(data.stock.units, "unit")} of ${plural(data.stock.parts, "part")}`} />
           </Sheet>

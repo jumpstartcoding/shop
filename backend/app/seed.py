@@ -191,6 +191,7 @@ def _demo_orders(db, user) -> None:
         Payments(db).paid(payment.session_id, f"demo_pi_{payment.id}", payment.amount_cents, None)
         order = db.get(Order, payment.order_id)
         order.placed_at = now - timedelta(days=(15 - n) * 1.7, hours=rng.randint(0, 6))
+        db.flush()  # the steps below lock and reread the order
         work = Fulfillment(db)
         if n < 11 and method == "ship":
             work.ship(order.id, user, "UPS", f"1Z999AA1{n:010d}")
