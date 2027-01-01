@@ -1,7 +1,7 @@
-"""Optional VIN lookup through the free NHTSA vPIC service (spec §30).
+"""Optional VIN lookup through the free NHTSA vPIC service.
 
-No key, no cost. The app never depends on it: if it's slow or down, the mechanic types the
-details. Only the VIN is sent.
+No key, no cost. The app never depends on it: if it's slow or down, the customer picks the
+vehicle from the lists. Only the VIN is sent.
 """
 
 import json
@@ -47,14 +47,14 @@ def decode(vin: str) -> dict:
         r = data["Results"][0]
     except Exception as exc:
         raise VinLookupUnavailable(
-            "VIN lookup isn't available right now. Enter the vehicle details by hand."
+            "VIN lookup isn't available right now. Pick your year, make, and model instead."
         ) from exc
 
     year = _clean(r.get("ModelYear"))
     make = _clean(r.get("Make"))
     if not (year or make):
         raise AppError(
-            "No vehicle was found for that VIN. Check it for typos, or enter the details by hand.",
+            "No vehicle was found for that VIN. Check it for typos, or pick your year, make, and model.",
             status_code=404,
             code="vin_not_found",
         )

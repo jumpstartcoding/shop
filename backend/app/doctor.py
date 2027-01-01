@@ -79,7 +79,7 @@ def _migrations(c: Check) -> None:
 
 def _accounts(c: Check) -> None:
     from app.db import get_engine
-    from app.models import User
+    from app.modules.identity.models import User
 
     with Session(get_engine()) as db:
         owners = db.scalar(
@@ -198,12 +198,12 @@ def _email(c: Check) -> None:
 
 
 def _stripe(c: Check) -> None:
-    from app.core.payments import get_gateway
-    from app.services.payments import HANDLERS
+    from app.modules.payments.gateway import get_gateway
+    from app.modules.payments.public import WEBHOOK_EVENTS
 
     s = get_settings()
     if not s.stripe_secret_key.get_secret_value():
-        c.warn("Stripe is not set up. Invoices work; customers can't pay online yet.")
+        c.warn("Stripe is not set up, so customers can't order yet.")
         return
     if not s.stripe_webhook_secret.get_secret_value():
         c.fail("STRIPE_WEBHOOK_SECRET is missing: payments would never be recorded.")
@@ -221,7 +221,7 @@ def _stripe(c: Check) -> None:
     if match["status"] != "enabled":
         c.fail(f"The Stripe webhook endpoint is {match['status']}.")
         return
-    missing = sorted(set(HANDLERS) - set(match["events"])) if "*" not in match["events"] else []
+    missing = sorted(WEBHOOK_EVENTS - set(match["events"])) if "*" not in match["events"] else []
     if missing:
         c.fail("The Stripe webhook is missing events: " + ", ".join(missing))
         return
@@ -231,23 +231,44 @@ def _stripe(c: Check) -> None:
     c.ok(f"{s.stripe_mode.capitalize()} mode, webhook endpoint registered.{note}")
 
 
-def _shop(c: Check) -> None:
+def _shipping(c: Check) -> None:
+    s = get_settings()
+    if not s.shippo_api_token.get_secret_value():
+        c.warn("Shippo is not set up. Staff can ship by typing in tracking numbers.")
+    elif not s.shippo_webhook_token.get_secret_value():
+        c.warn("SHIPPO_WEBHOOK_TOKEN is missing: orders won't mark themselves delivered.")
+    else:
+        c.ok("Labels and delivery tracking are on.")
+
+
+def _jobs(c: Check) -> None:
+    s = get_settings()
+    if s.is_production and not s.job_queue_url:
+        c.warn("JOB_QUEUE_URL is empty: emails send during the request, without quick retries.")
+    else:
+        c.ok("Queue and worker." if s.job_queue_url else "Runs in the same process (development).")
+
+
+def _store(c: Check) -> None:
     from app.db import get_engine
-    from app.services.business import get_business
+    from app.modules.store.public import DEFAULT_NAME, get_store
 
     with Session(get_engine()) as db:
-        b = get_business(db)
-        texts = [b.name, b.phone, b.about_text, b.certifications, b.invoice_footer]
+        b = get_store(db)
         issues = []
-        if b.name == "My Auto Repair":
-            issues.append("shop name")
-        if any(t and "PLACEHOLDER" in t for t in texts) or "555" in (b.phone or ""):
-            issues.append("placeholder text or phone number")
+        if b.name == DEFAULT_NAME:
+            issues.append("store name")
         if not b.email or b.email.endswith("@example.com"):
-            issues.append("shop email (needed for new-booking and payment notices)")
+            issues.append("store email (needed for new-order notices)")
+        if not (b.address_line1 and b.city and b.state and b.postal_code and b.phone):
+            issues.append("address and phone (needed for labels and pickup)")
+        if b.tax_mode == "manual" and not b.tax_rate:
+            issues.append("sales tax rate, or turn on Stripe Tax")
+        if not (b.returns_policy and b.privacy_policy):
+            issues.append("returns and privacy policies")
         db.rollback()
     if issues:
-        c.warn("Update in Settings: " + "; ".join(issues) + ".")
+        c.warn("Fill in under Settings: " + "; ".join(issues) + ".")
     else:
         c.ok(b.name)
 
@@ -262,7 +283,9 @@ CHECKS: list[tuple[str, str, bool, Callable[[Check], None]]] = [
     ("accounts", "Owner login", False, _accounts),
     ("email", "Email", False, _email),
     ("stripe", "Online payments", False, _stripe),
-    ("shop", "Shop details", False, _shop),
+    ("shipping", "Shipping labels", False, _shipping),
+    ("jobs", "Background jobs", False, _jobs),
+    ("store", "Store details", False, _store),
 ]
 
 
@@ -271,7 +294,7 @@ def run_checks() -> dict:
     db_ok = True
     for id, title, critical, fn in CHECKS:
         c = Check(id, title, critical)
-        if not db_ok and id in ("migrations", "accounts", "shop"):
+        if not db_ok and id in ("migrations", "accounts", "store"):
             c.fail("Skipped: no database connection.")
         else:
             try:

@@ -7,7 +7,10 @@ a handful of Lambda containers is far below Neon's connection limit) or the "-po
 """
 
 from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Annotated
 
+from fastapi import Depends
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -50,15 +53,27 @@ def reset_engine() -> None:
     _SessionLocal = None
 
 
-def get_db() -> Iterator[Session]:
+@contextmanager
+def session_scope() -> Iterator[Session]:
+    """One transaction: commits on success, rolls back on any error."""
     get_engine()
     assert _SessionLocal is not None
     db = _SessionLocal()
     try:
         yield db
         db.commit()
-    except Exception:
+    except BaseException:
         db.rollback()
         raise
     finally:
         db.close()
+
+
+def get_db() -> Iterator[Session]:
+    with session_scope() as db:
+        yield db
+
+
+# scope="function" commits before the response is sent, so a customer is never told that
+# something was saved when the commit then failed.
+Db = Annotated[Session, Depends(get_db, scope="function")]

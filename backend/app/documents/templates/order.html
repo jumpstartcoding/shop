@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>{{ title }} {{ order.number }}</title>
+<link rel="stylesheet" href="base.css"></head>
+<body>
+<div class="docid">{{ title }} {{ order.number }}</div>
+<div class="top">
+  <div class="shop">
+    {% if logo %}<img src="{{ logo }}" alt="">{% endif %}
+    <div class="name">{{ store.name }}</div>
+    <div class="small muted">{{ store_lines | join(" · ") }}{% if store.phone %} · {{ store.phone }}{% endif %}</div>
+  </div>
+  <div class="title">
+    <h1>{{ title }}</h1>
+    <div class="tag">{{ order.number }}</div>
+    <div class="small muted">{{ order.placed_at | date(store.timezone) }}</div>
+  </div>
+</div>
+<div class="parties">
+  <div><div class="label">{{ "Ship to" if order.method == "ship" else "Store pickup" }}</div>
+    {% if order.method == "ship" %}{% for line in ship_to %}{{ line }}<br>{% endfor %}{% else %}{{ order.name }}<br>{% endif %}
+    {% if slip and order.phone %}{{ order.phone }}{% endif %}</div>
+  <div><div class="label">{{ "Vehicle" if order.vehicle else "" }}</div>{{ order.vehicle or "" }}</div>
+</div>
+{% if slip and order.customer_note %}<div class="concern"><div class="label">Customer's note</div>{{ order.customer_note }}</div>{% endif %}
+<table class="lines">
+  <thead><tr>
+    {% if slip %}<th>Packed</th><th>Shelf</th>{% endif %}
+    <th>Part</th><th class="r">Qty</th>
+    {% if not slip %}<th class="r">Each</th><th class="r">Amount</th>{% endif %}
+  </tr></thead>
+  <tbody>
+  {% for i in order.items %}
+  <tr>
+    {% if slip %}<td><span style="display:inline-block;width:11pt;height:11pt;border:1pt solid #1f2a30"></span></td>
+    <td class="num">{{ bins.get(i.part_id) or "" }}</td>{% endif %}
+    <td>{{ i.name }}<div class="small muted">{{ i.sku }}</div></td>
+    <td class="r num">{{ i.quantity }}</td>
+    {% if not slip %}<td class="r num">{{ i.unit_cents | money }}</td><td class="r num">{{ (i.unit_cents * i.quantity) | money }}</td>{% endif %}
+  </tr>
+  {% if i.core_cents and not slip %}
+  <tr><td class="muted">Refundable core deposit: {{ i.name }}</td><td class="r num">{{ i.quantity }}</td>
+    <td class="r num">{{ i.core_cents | money }}</td><td class="r num">{{ (i.core_cents * i.quantity) | money }}</td></tr>
+  {% endif %}
+  {% endfor %}
+  </tbody>
+</table>
+{% if not slip %}
+<table class="totals">
+  <tr><td>Parts</td><td class="r num">{{ order.goods_cents | money }}</td></tr>
+  {% if order.cores_cents %}<tr><td>Core deposits</td><td class="r num">{{ order.cores_cents | money }}</td></tr>{% endif %}
+  {% if order.method == "ship" %}<tr><td>Shipping</td><td class="r num">{{ order.shipping_cents | money }}</td></tr>{% endif %}
+  <tr><td>Sales tax</td><td class="r num">{{ order.tax_cents | money }}</td></tr>
+  <tr class="grand"><td>Total</td><td class="r num">{{ order.total_cents | money }}</td></tr>
+  <tr><td>Paid</td><td class="r num">{{ order.paid_cents | money }}</td></tr>
+  {% if order.refunded_cents %}<tr><td>Refunded</td><td class="r num">-{{ order.refunded_cents | money }}</td></tr>{% endif %}
+</table>
+{% endif %}
+{% if store.returns_policy %}<div class="terms">{{ store.returns_policy }}</div>{% endif %}
+</body></html>

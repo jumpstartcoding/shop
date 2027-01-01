@@ -4,8 +4,8 @@
 - "file": writes a .eml file to <files_dir>/outbox so you can open it locally
 - "disabled": sends nothing
 
-Callers never let an email failure undo saved work: they record the outcome in email_log and
-tell the mechanic ("Invoice was saved but the email couldn't be sent").
+Only the notifications module calls this, from the worker, so a mail outage never affects a
+customer's request.
 """
 
 from dataclasses import dataclass, field
@@ -32,7 +32,10 @@ class OutgoingEmail:
     to: str
     subject: str
     text: str
+    html: str | None = None
     reply_to: str | None = None
+    # One-click unsubscribe target, for marketing mail only.
+    unsubscribe_url: str | None = None
     # Display name for the From header (the shop's name) when EMAIL_FROM is a bare address.
     from_name: str | None = None
     attachments: list[Attachment] = field(default_factory=list)
@@ -43,10 +46,15 @@ def _build(msg: OutgoingEmail, sender: str) -> EmailMessage:
     m["From"] = sender
     m["To"] = msg.to
     m["Subject"] = msg.subject
-    m["Message-ID"] = make_msgid(domain="shop.local")
+    m["Message-ID"] = make_msgid(domain=parseaddr(sender)[1].rpartition("@")[2] or "localhost")
     if msg.reply_to:
         m["Reply-To"] = msg.reply_to
+    if msg.unsubscribe_url:
+        m["List-Unsubscribe"] = f"<{msg.unsubscribe_url}>"
+        m["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     m.set_content(msg.text)
+    if msg.html:
+        m.add_alternative(msg.html, subtype="html")
     for a in msg.attachments:
         maintype, subtype = a.mime.split("/", 1)
         m.add_attachment(a.content, maintype=maintype, subtype=subtype, filename=a.filename)

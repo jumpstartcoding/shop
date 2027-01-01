@@ -26,7 +26,7 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
 
-    # Files (signed PDFs, signatures, logo, later photos).
+    # Files (product photos, logo).
     # "local" writes under files_dir (development/tests); "s3" uses files_bucket.
     storage_backend: str = "local"
     files_dir: str = ".files"
@@ -39,18 +39,30 @@ class Settings(BaseSettings):
     # A bare address gets the shop name from Settings as its display name.
     email_from: str = "no-reply@example.com"
 
-    # Customer links
-    estimate_link_days: int = 45
-    invoice_link_days: int = 180
-    # Public form abuse limit: submissions per IP address per hour.
+    # Background jobs. Empty runs them inline, in the same process (development and tests).
+    job_queue_url: str = ""
+
+    # Where the built website's index.html lives, for server-rendered product pages.
+    # On AWS: the site bucket. Locally: a folder holding `npm run build` output.
+    site_bucket: str = ""
+    site_dir: str = "../frontend/dist"
+
+    # Checkout. Stripe's shortest payment page is 30 minutes; stock is held a little longer.
+    checkout_minutes: int = 31
+    checkout_hold_grace_minutes: int = 10
+    checkouts_per_hour: int = 20
     public_submissions_per_hour: int = 5
 
-    # Stripe. Leave the secret key empty to run without online payments.
+    # Shippo. Leave the token empty to enter tracking numbers by hand.
+    shippo_api_token: SecretStr = SecretStr("")
+    # Random string added to the webhook URL registered with Shippo.
+    shippo_webhook_token: SecretStr = SecretStr("")
+
+    # Stripe. Leave the secret key empty to run without online payments (development
+    # then uses a pretend payment page).
     stripe_secret_key: SecretStr = SecretStr("")
     stripe_webhook_secret: SecretStr = SecretStr("")
     currency: str = "usd"
-    # Smallest online payment accepted, in cents (Stripe's own minimum for USD is 50).
-    min_online_payment_cents: int = 100
 
     @field_validator("database_url")
     @classmethod

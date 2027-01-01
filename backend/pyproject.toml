@@ -1,7 +1,7 @@
 [project]
 name = "shop-backend"
-version = "0.1.0"
-description = "API for a solo mechanic shop: customers, vehicles, work orders, estimates, invoices, payments."
+version = "1.0.0"
+description = "API for an online auto parts store: catalog, stock, orders, shipping, email."
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
