@@ -274,7 +274,8 @@ def buy_label(order_id: int, data: LabelIn, db: Db, user: Fulfiller):
 @router.get("/orders/{order_id}/label")
 def label(order_id: int, db: Db, _: Fulfiller):
     url = Fulfillment(db).shipping.label_url(order_id)
-    return {"url": url or f"/api/orders/{order_id}/packing-slip.pdf"}
+    # No address means a practice label, which the dashboard draws itself.
+    return {"url": url or f"/admin/orders/{order_id}/sample-label"}
 
 
 @router.delete("/orders/{order_id}/label")

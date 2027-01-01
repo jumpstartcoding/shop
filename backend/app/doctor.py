@@ -159,6 +159,9 @@ def _pdf(c: Check) -> None:
 def _email(c: Check) -> None:
     s = get_settings()
     _, address = parseaddr(s.email_from)
+    if s.demo and s.is_production:
+        c.warn("Demo mode: emails are kept in the dashboard and not sent.")
+        return
     if s.email_backend != "ses":
         if s.is_production:
             c.fail(f"EMAIL_BACKEND is {s.email_backend!r}; customers will get no email.")
@@ -203,7 +206,11 @@ def _stripe(c: Check) -> None:
 
     s = get_settings()
     if not s.stripe_secret_key.get_secret_value():
-        c.warn("Stripe is not set up, so customers can't order yet.")
+        c.warn(
+            "Demo mode: orders use a practice payment page."
+            if s.demo
+            else "Stripe is not set up, so customers can't order yet."
+        )
         return
     if not s.stripe_webhook_secret.get_secret_value():
         c.fail("STRIPE_WEBHOOK_SECRET is missing: payments would never be recorded.")
@@ -234,7 +241,11 @@ def _stripe(c: Check) -> None:
 def _shipping(c: Check) -> None:
     s = get_settings()
     if not s.shippo_api_token.get_secret_value():
-        c.warn("Shippo is not set up. Staff can ship by typing in tracking numbers.")
+        c.warn(
+            "Demo mode: staff buy practice labels."
+            if s.demo
+            else "Shippo is not set up. Staff can ship by typing in tracking numbers."
+        )
     elif not s.shippo_webhook_token.get_secret_value():
         c.warn("SHIPPO_WEBHOOK_TOKEN is missing: orders won't mark themselves delivered.")
     else:

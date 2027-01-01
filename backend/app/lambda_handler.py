@@ -7,6 +7,7 @@ Operational tasks are direct invocations with a JSON payload:
     {"task": "migrate"}                                   run Alembic migrations to head
     {"task": "doctor"}                                    go-live checks (see app/doctor.py)
     {"task": "setup_shop"}                                starter categories
+    {"task": "load_demo"}, {"task": "clear_demo"}         sample store for a demo (demo mode only)
     {"task": "create_admin", "email": ..., "name": ...,   create the owner account
      "password": ...}
     {"task": "hourly"}, {"task": "nightly"}               upkeep (scheduled)

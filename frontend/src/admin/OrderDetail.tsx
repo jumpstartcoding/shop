@@ -429,13 +429,17 @@ type SentEmail = { id: number; label: string; to: string; status: string; create
 function EmailLog({ id }: { id: string }) {
   const { data } = useQuery({ queryKey: ["emails", id], queryFn: () => api.get<SentEmail[]>("/emails", { entity_type: "order", entity_id: id }) });
   const retry = useMutation({ mutationFn: (email: number) => api.post(`/emails/${email}/retry`) });
+  const [reading, setReading] = useState<number | null>(null);
   if (!data?.length) return null;
   return (
     <Sheet title="Emails">
+      {reading !== null && <EmailReader id={reading} onClose={() => setReading(null)} />}
       <ul className="divide-y divide-line">
         {data.map((e) => (
           <li key={e.id} className="px-4 py-2.5">
-            <p>{e.label}</p>
+            <button type="button" className="text-link min-h-10 text-left" onClick={() => setReading(e.id)}>
+              {e.label}
+            </button>
             {e.status === "sent" ? (
               <p className="text-[15px] text-steel-2">Sent {dateTime(e.sent_at)}</p>
             ) : (
@@ -450,6 +454,63 @@ function EmailLog({ id }: { id: string }) {
         ))}
       </ul>
     </Sheet>
+  );
+}
+
+function EmailReader({ id, onClose }: { id: number; onClose: () => void }) {
+  const { data, error } = useQuery({ queryKey: ["email", id], queryFn: () => api.get<{ to: string; subject: string; text: string }>(`/emails/${id}`) });
+  return (
+    <Modal title={data?.subject ?? "Email"} onClose={onClose}>
+      <ErrorNote error={error} />
+      {!data && !error && <Loading />}
+      {data && (
+        <>
+          <p className="mb-4 text-[15px] text-steel-2">To {data.to}</p>
+          <div className="break-words whitespace-pre-line">
+            {data.text.split(/(https?:\/\/\S+)/).map((part, i) =>
+              i % 2 ? (
+                <a key={i} href={part} target="_blank" rel="noopener" className="text-link">
+                  {part}
+                </a>
+              ) : (
+                part
+              ),
+            )}
+          </div>
+        </>
+      )}
+    </Modal>
+  );
+}
+
+/** Demo mode: what a 4 x 6 carrier label would hold, plainly marked as not postage. */
+export function SampleLabel() {
+  const { id = "" } = useParams();
+  useTitle("Sample label");
+  const { data: o, error } = useQuery({ queryKey: ["order", id], queryFn: () => api.get<StaffOrder>(`/orders/${id}`) });
+  if (error) return <ErrorNote error={error} />;
+  if (!o) return <Loading />;
+  return (
+    <main className="p-6 print:p-0">
+      <div className="mx-auto max-w-[4in] border-2 border-steel bg-white p-4 text-steel">
+        <p className="border-b-2 border-steel pb-2 text-center font-semibold">SAMPLE, NOT VALID POSTAGE</p>
+        <p className="font-display my-3 text-3xl font-semibold">{o.shipment?.carrier}</p>
+        <p className="text-[15px]">Ship to</p>
+        <address className="text-xl leading-snug not-italic">
+          {o.name}
+          <br />
+          {o.ship_line1}
+          {o.ship_line2 && <>, {o.ship_line2}</>}
+          <br />
+          {o.ship_city}, {o.ship_state} {o.ship_postal_code}
+        </address>
+        <p className="num mt-4 border-t-2 border-steel pt-3 text-center text-lg">{o.shipment?.tracking_number}</p>
+        <p className="text-center">Order {o.number}</p>
+      </div>
+      <div className="mt-5 text-center print:hidden">
+        <Button onClick={() => window.print()}>Print</Button>
+      </div>
+    </main>
   );
 }
 

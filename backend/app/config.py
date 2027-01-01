@@ -26,6 +26,11 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
 
+    # For showing the store to people before it opens: practice payments (unless Stripe test
+    # keys are set), practice shipping labels, and emails that are kept but never sent.
+    # Ignored once live Stripe keys are in place.
+    demo_mode: bool = False
+
     # Files (product photos, logo).
     # "local" writes under files_dir (development/tests); "s3" uses files_bucket.
     storage_backend: str = "local"
@@ -95,6 +100,15 @@ class Settings(BaseSettings):
         if not key:
             return None
         return "live" if key.startswith(("sk_live_", "rk_live_")) else "test"
+
+    @property
+    def demo(self) -> bool:
+        return self.demo_mode and self.stripe_mode != "live"
+
+    @property
+    def practice_services(self) -> bool:
+        """Pretend providers may stand in for Stripe and Shippo."""
+        return self.demo or not self.is_production
 
     @property
     def on_lambda(self) -> bool:

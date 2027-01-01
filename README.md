@@ -30,6 +30,7 @@ An online auto parts store that runs itself cheaply: customers search by vehicle
 |---|---|
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Put it online, step by step |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it's built, and why |
+| [docs/DEMO.md](docs/DEMO.md) | Show the store with sample data, then clear it |
 | [docs/PAYMENTS.md](docs/PAYMENTS.md) | Stripe, refunds, and sales tax |
 | [docs/BACKUPS.md](docs/BACKUPS.md) | What is backed up, and how to restore |
 | [docs/SECURITY.md](docs/SECURITY.md) | Protections and the owner's checklist |

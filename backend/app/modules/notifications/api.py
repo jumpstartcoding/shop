@@ -10,7 +10,7 @@ from app.core.queue import after_commit
 from app.core.schemas import Required
 from app.db import Db
 from app.modules.identity.public import OrderViewer, SettingsEditor
-from app.modules.notifications.delivery import wording
+from app.modules.notifications.delivery import compose, wording
 from app.modules.notifications.models import EmailTemplate, OutboxEmail
 from app.modules.notifications.templates import BUILT_IN
 
@@ -85,6 +85,16 @@ def sent_emails(db: Db, _: OrderViewer, entity_type: str, entity_id: int):
         }
         for e in rows
     ]  # fmt: skip
+
+
+@router.get("/emails/{email_id}")
+def read_email(email_id: int, db: Db, _: OrderViewer):
+    """What the customer got. Only order emails: staff emails can hold sign-in links."""
+    row = db.get(OutboxEmail, email_id)
+    if row is None or row.entity_type != "order":
+        raise NotFound("Email not found.")
+    message = compose(db, row)
+    return {"to": row.to_address, "subject": row.subject or message.subject, "text": message.text}
 
 
 @router.post("/emails/{email_id}/retry", status_code=204)

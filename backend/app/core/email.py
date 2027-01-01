@@ -75,6 +75,8 @@ def send_email(msg: OutgoingEmail) -> str | None:
     if "\n" in msg.to or "\r" in msg.to or "\n" in msg.subject or "\r" in msg.subject:
         raise EmailError("Invalid address or subject.")
     built = _build(msg, sender_for(s.email_from, msg.from_name))
+    if s.demo and s.is_production:
+        return None  # kept in the outbox for staff to open; never sent
     if s.email_backend == "disabled":
         return None
     if s.email_backend == "file":

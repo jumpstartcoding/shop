@@ -38,6 +38,13 @@ Selling into other states can mean registering there once you pass their sales l
 ### 1. Create a Stripe account
 Sign up at stripe.com and complete business verification. Stay in **test mode** until everything works.
 
+### Quick way: steps 2 and 3 in one go
+In AWS CloudShell, with the repo cloned:
+```bash
+bash shop/infra/scripts/connect-stripe.sh
+```
+It asks for your secret key, registers the webhook, saves both secrets, restarts the store, and checks the result. Run it again with a live key when you open. Or do it by hand:
+
 ### 2. Add the keys
 In the Stripe dashboard, open **Developers → API keys** and copy the secret key (`sk_test_...` in test mode). A restricted key also works if it has write access to Checkout Sessions and Refunds, and can read webhook endpoints.
 
