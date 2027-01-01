@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 from conftest import ADDRESS, browser, stripe_event
 from sqlalchemy import text
+from stripe.params.checkout import SessionCreateParams
 
 from app.db import session_scope
 from app.modules.payments.gateway import PaymentProviderError, StripeGateway
@@ -243,6 +244,10 @@ def test_what_stripe_is_sent(shopper, make_part, gateway):
     left = datetime.fromtimestamp(params["expires_at"], UTC) - datetime.now(UTC)
     assert timedelta(minutes=30) < left < timedelta(hours=24)
     assert params["metadata"]["order_id"] and params["success_url"].endswith("?paid=1")
+    # Each Stripe library is tied to one API version, which refuses fields it dropped.
+    known = SessionCreateParams.__annotations__
+    assert set(params) <= set(known), set(params) - set(known)
+    assert params["allowed_payment_method_types"] == ["card"]
 
 
 def test_find_my_orders(shopper, make_part, anon, outbox):

@@ -12,8 +12,12 @@ from datetime import datetime
 from functools import lru_cache
 from typing import Protocol
 
+import structlog
+
 from app.config import get_settings
 from app.core.errors import AppError
+
+log = structlog.get_logger()
 
 # Written into Stripe metadata so events from other tools on the same Stripe account are
 # recognized and ignored.
@@ -122,7 +126,7 @@ class StripeGateway:
             "mode": "payment",
             # Cards, Apple Pay, and Google Pay: paid or not paid within the page, so stock is
             # never held for days waiting on a bank transfer.
-            "payment_method_types": ["card"],
+            "allowed_payment_method_types": ["card"],
             "line_items": items,
             "metadata": metadata,
             "payment_intent_data": {"metadata": metadata, "description": req.reference},
@@ -163,6 +167,7 @@ class StripeGateway:
                     status_code=422,
                     code="bad_address",
                 ) from exc
+            log.error("stripe_checkout_refused", detail=str(exc)[:300])
             raise PaymentProviderError(
                 "The payment page couldn't be opened. No charge was made. Please try again."
             ) from exc
