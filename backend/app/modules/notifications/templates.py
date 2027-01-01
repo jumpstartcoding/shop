@@ -129,12 +129,12 @@ def to_html(text: str, store_name: str, button: str | None, link: str | None) ->
                 blocks.append(f'<p style="margin:0 0 12px">{escape(lead)}</p>')
             blocks.append(
                 f'<p style="margin:0 0 20px"><a href="{escape(link)}" style="display:inline-block;'
-                "background:#d9381e;color:#fff;text-decoration:none;font-weight:600;"
+                "background:#14191c;color:#fff;text-decoration:none;font-weight:600;"
                 f'padding:12px 22px;border-radius:6px">{escape(button)}</a></p>'
             )
             continue
         safe = _URL.sub(
-            lambda m: f'<a href="{m[0]}" style="color:#b32c15">{m[0]}</a>', escape(para)
+            lambda m: f'<a href="{m[0]}" style="color:#1d5b8f">{m[0]}</a>', escape(para)
         )
         blocks.append(f'<p style="margin:0 0 16px">{safe.replace(chr(10), "<br>")}</p>')
     return (

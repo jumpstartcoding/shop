@@ -80,6 +80,7 @@ class Payments:
                 tax_cents=req.tax_cents,
                 session_id=session.id,
                 pay_url=session.url,
+                return_url=req.success_url,
                 expires_at=req.expires_at,
             )
         )

@@ -50,20 +50,32 @@ export function sentence(s: string): string {
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
-/** Local date + time inputs -> ISO string with the browser's offset. */
-export function toIsoWithOffset(localDate: string, localTime: string): string {
-  const d = new Date(`${localDate}T${localTime}`);
-  const off = -d.getTimezoneOffset();
-  const sign = off >= 0 ? "+" : "-";
-  const pad = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, "0");
-  return `${localDate}T${localTime}:00${sign}${pad(off / 60)}:${pad(off % 60)}`;
-}
-
 export function localDateInput(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
-export function localTimeInput(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+export function hour(hhmm: string): string {
+  return timeFmt.format(new Date(`2000-01-01T${hhmm}`)).replace(":00", "");
+}
+
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+}
+
+export const CONDITION: Record<string, string> = { new: "New", used: "Used", refurbished: "Refurbished" };
+export const ORDER_STATUS: Record<string, string> = {
+  awaiting_payment: "Waiting for payment",
+  expired: "Not paid",
+  processing: "Preparing",
+  packed: "Packed",
+  ready: "Ready for pickup",
+  shipped: "Shipped",
+  delivered: "Delivered",
+  cancelled: "Cancelled",
+};
+
+/** "Used, grade A" */
+export function conditionLabel(condition: string, grade: string | null): string {
+  return grade ? `${CONDITION[condition]}, grade ${grade}` : CONDITION[condition];
 }

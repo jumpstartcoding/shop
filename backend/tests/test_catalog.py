@@ -65,7 +65,7 @@ def test_filters_facets_and_sort(shelf, anon):
 
 
 def test_vehicle_lists_come_from_our_parts(shelf, anon):
-    get = lambda **p: anon.get("/api/public/catalog/vehicles", params=p).json()  # noqa: E731
+    get = lambda **p: anon.get("/api/public/catalog/vehicles", params=p).json()
     assert get() == [2018, 2017, 2016, 2015, 2014, 2013, 2012]
     assert get(year=2016) == ["Honda", "Toyota"]
     assert get(year=2016, make="Toyota") == ["Camry"]
@@ -103,7 +103,7 @@ def test_part_rules(owner, make_part):
 
 def test_photos(owner, make_part, anon):
     pid = make_part()["id"]
-    send = lambda data, kind="image/jpeg": owner.post(  # noqa: E731
+    send = lambda data, kind="image/jpeg": owner.post(
         f"/api/parts/{pid}/photos", content=data, headers={"content-type": kind}
     )
     first, second = send(jpeg()).json(), send(jpeg()).json()
@@ -124,7 +124,7 @@ B2,Rotor,,R9,,Brakes,used,active,"$1,048.75",10.50,1,17,,
 def test_import(owner, anon):
     go = lambda text, dry: owner.post(
         "/api/parts/import", json={"csv": text, "dry_run": dry}
-    ).json()  # noqa: E731
+    ).json()
     dry = go(CSV, True)
     assert (dry["created"], dry["errors"], dry["saved"]) == (2, [], False)
     assert dry["ignored_columns"] == ["color"]

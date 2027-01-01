@@ -91,7 +91,7 @@ def test_worker_returns_only_failed_messages(monkeypatch):
         "messageId": f"m{n}",
         "eventSource": "aws:sqs",
         "body": json.dumps({"kind": "email", "id": n}),
-    }  # noqa: E731
+    }
     out = handler({"Records": [record(1), record(2), record(3)]}, None)
     assert seen == [1, 2, 3] and out == {"batchItemFailures": [{"itemIdentifier": "m2"}]}
 

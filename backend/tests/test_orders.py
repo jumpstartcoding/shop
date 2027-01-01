@@ -41,7 +41,7 @@ def test_pack_label_ship_deliver(order, sign_in, owner, anon, outbox, carrier):
     assert "94001" in outbox("jo@example.com")[-1].get_body(("plain",)).get_content()
     assert anon.get(f"/api/public/orders/{token}").json()["tracking"]["number"] == "94001"
 
-    hook = lambda status, key="ship-hook-secret": anon.post(  # noqa: E731
+    hook = lambda status, key="ship-hook-secret": anon.post(
         f"/api/webhooks/shippo/{key}",
         json={
             "event": "track_updated",

@@ -31,6 +31,7 @@ class Payment(IdMixin, CreatedMixin, Base):
     session_id: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
     payment_intent: Mapped[str | None] = mapped_column(String(200), unique=True)
     pay_url: Mapped[str | None] = mapped_column(Text)
+    return_url: Mapped[str | None] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

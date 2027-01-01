@@ -1,7 +1,7 @@
-import { type ButtonHTMLAttributes, type ReactNode, useId } from "react";
+import { type ButtonHTMLAttributes, type ReactNode, useEffect, useId, useRef } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../lib/api";
-import { sentence } from "../lib/format";
+import { ORDER_STATUS, sentence } from "../lib/format";
 
 type Variant = "primary" | "secondary" | "quiet" | "danger";
 
@@ -104,7 +104,7 @@ export function Sheet({ title, action, children, className = "" }: {
   );
 }
 
-const tone: Record<string, string> = {
+const tone = {
   go: "bg-go-wash text-go border-go/30",
   stop: "bg-signal-wash text-signal border-signal/30",
   hold: "bg-hold-wash text-hold border-hold/30",
@@ -113,31 +113,32 @@ const tone: Record<string, string> = {
 };
 
 const statusTone: Record<string, keyof typeof tone> = {
-  paid: "go",
-  approved: "go",
-  completed: "go",
-  confirmed: "go",
-  succeeded: "go",
-  ready_for_pickup: "ready",
-  overdue: "stop",
-  declined: "stop",
+  processing: "ready",
+  packed: "hold",
+  ready: "hold",
+  shipped: "go",
+  delivered: "plain",
   cancelled: "stop",
-  no_show: "stop",
-  void: "plain",
-  waiting_approval: "hold",
-  sent: "hold",
-  viewed: "hold",
-  partially_paid: "hold",
-  requested: "hold",
-  quality_check: "hold",
+  awaiting_payment: "hold",
+  expired: "plain",
+  active: "go",
+  draft: "hold",
+  archived: "plain",
+  requested: "ready",
+  approved: "hold",
+  rejected: "plain",
+  received: "go",
 };
+const statusWord: Record<string, string> = { ...ORDER_STATUS, active: "On sale", rejected: "Declined" };
 
 export function StatusBadge({ status }: { status: string }) {
+  return <Badge tone={statusTone[status] ?? "plain"}>{statusWord[status] ?? sentence(status)}</Badge>;
+}
+
+export function Badge({ tone: t = "plain", children }: { tone?: keyof typeof tone; children: ReactNode }) {
   return (
-    <span
-      className={`inline-flex items-center whitespace-nowrap rounded border px-2 py-0.5 text-[14px] font-semibold ${tone[statusTone[status] ?? "plain"]}`}
-    >
-      {sentence(status)}
+    <span className={`inline-flex items-center whitespace-nowrap rounded border px-2 py-0.5 text-[14px] font-semibold ${tone[t]}`}>
+      {children}
     </span>
   );
 }
@@ -209,35 +210,76 @@ export function Dl({ rows }: { rows: [string, ReactNode][] }) {
   );
 }
 
-/** Internal notes are visually distinct everywhere so they're never mistaken for customer text. */
-export function InternalNote({ children }: { children: ReactNode }) {
-  if (!children) return null;
+/** The browser's own dialog: traps focus, closes on Escape, and returns focus after. */
+export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    d?.showModal();
+    return () => d?.close();
+  }, []);
   return (
-    <div className="border-l-4 border-steel bg-concrete px-3 py-2">
-      <p className="text-[14px] font-semibold text-steel-2">Internal note (customers never see this)</p>
-      <p className="whitespace-pre-wrap">{children}</p>
-    </div>
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      className="m-auto max-h-[92dvh] w-[min(34rem,100vw-1rem)] overflow-y-auto rounded-xl bg-sheet p-0 text-steel backdrop:bg-steel/60"
+    >
+      <header className="sticky top-0 z-10 flex min-h-14 items-center justify-between border-b border-line bg-sheet pr-1 pl-4">
+        <h2 className="font-display text-xl font-semibold">{title}</h2>
+        <Button variant="quiet" onClick={onClose}>
+          Close
+        </Button>
+      </header>
+      <div className="p-4">{children}</div>
+    </dialog>
   );
 }
 
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Check({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-steel/50 sm:items-center"
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
-      onKeyDown={(e) => e.key === "Escape" && onClose()}
-    >
-      <div className="max-h-[92dvh] w-full overflow-y-auto rounded-t-xl bg-sheet sm:max-w-lg sm:rounded-xl">
-        <header className="sticky top-0 flex min-h-14 items-center justify-between border-b border-line bg-sheet px-4">
-          <h2 className="font-display text-xl font-semibold">{title}</h2>
-          <Button variant="quiet" onClick={onClose} aria-label="Close">
-            Close
-          </Button>
-        </header>
-        <div className="p-4">{children}</div>
-      </div>
-    </div>
+    <label className="flex min-h-11 items-start gap-3 py-2">
+      <input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-steel" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        {label}
+        {hint && <span className="block text-[15px] text-steel-2">{hint}</span>}
+      </span>
+    </label>
   );
+}
+
+export function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (p: number) => void }) {
+  if (pages <= 1) return null;
+  return (
+    <nav aria-label="Pages" className="flex items-center justify-center gap-3 py-5">
+      <Button disabled={page <= 1} onClick={() => onPage(page - 1)}>
+        Previous
+      </Button>
+      <span className="num text-lg">
+        {page} of {pages}
+      </span>
+      <Button disabled={page >= pages} onClick={() => onPage(page + 1)}>
+        Next
+      </Button>
+    </nav>
+  );
+}
+
+export function Thumb({ src, className = "size-16" }: { src: string | null; className?: string }) {
+  return src ? (
+    <img src={src} alt="" loading="lazy" className={`shrink-0 rounded bg-concrete object-cover ${className}`} />
+  ) : (
+    <span aria-hidden className={`grid shrink-0 place-items-center rounded bg-concrete text-center text-[12px] text-steel-3 ${className}`}>
+      No photo
+    </span>
+  );
+}
+
+export function useTitle(title: string | undefined) {
+  useEffect(() => {
+    if (title) document.title = title;
+  }, [title]);
 }

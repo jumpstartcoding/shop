@@ -69,7 +69,7 @@ def test_paying_is_recorded_once(shopper, make_part, anon, outbox):
     sid, oid, amount = shopper.session()
     obj = {"id": sid, "metadata": {"source": "shop-store"}, "payment_status": "paid",
            "payment_intent": "pi_1", "amount_total": amount, "total_details": {"amount_tax": 0}}  # fmt: skip
-    send = lambda eid: stripe_event(anon, "checkout.session.completed", obj, eid).json()["outcome"]  # noqa: E731
+    send = lambda eid: stripe_event(anon, "checkout.session.completed", obj, eid).json()["outcome"]
     assert (send("evt_1"), send("evt_1"), send("evt_2")) == ("ok", "duplicate", "ok")
     assert len(outbox("jo@example.com")) == 1
 

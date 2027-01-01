@@ -39,7 +39,7 @@ def _demo_payment(db, session_id: str) -> Payment:
 @router.get("/public/demo-pay/{session_id}")
 def demo_payment(session_id: str, db: Db):
     p = _demo_payment(db, session_id)
-    return {"amount_cents": p.amount_cents, "status": p.status}
+    return {"amount_cents": p.amount_cents, "status": p.status, "return_url": p.return_url}
 
 
 @router.post("/public/demo-pay/{session_id}", status_code=204)

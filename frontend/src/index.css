@@ -6,15 +6,14 @@
 @import "@fontsource/barlow-condensed/700.css";
 
 /*
-  Shop floor palette. Steel and concrete for the working surface, safety yellow for the one
-  thing to press, signal red / go green / hold amber for state. High contrast for glare and
-  greasy-thumb use; nothing relies on color alone (every status also has a word).
+  Steel and concrete for the surface, safety yellow for the one thing to press, signal red /
+  go green / hold amber for state. Nothing relies on color alone: every status has a word.
 */
 @theme {
-  --color-steel: #1f2a30;
+  --color-steel: #14191c;
   --color-steel-2: #43525a;
   --color-steel-3: #57666e; /* 4.5:1 or better on white and on concrete */
-  --color-concrete: #e7eae8;
+  --color-concrete: #eceeed;
   --color-sheet: #ffffff;
   --color-line: #cbd2cf;
   --color-safety: #f2c200;
@@ -71,6 +70,32 @@
   }
   .field:focus {
     @apply border-steel outline-none ring-2 ring-safety;
+  }
+  select.field {
+    @apply cursor-pointer appearance-none bg-no-repeat pr-10;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%2343525a' stroke-width='2'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");
+    background-position: right 0.9rem center;
+  }
+  select.field:disabled {
+    @apply cursor-not-allowed opacity-50;
+  }
+  .wrap {
+    @apply mx-auto w-full max-w-7xl px-4 sm:px-6;
+  }
+  .text-link {
+    @apply underline decoration-steel/30 underline-offset-4 hover:decoration-steel;
+  }
+  table.data {
+    @apply w-full text-left;
+  }
+  table.data th {
+    @apply border-b border-line px-4 py-2.5 text-[14px] font-semibold text-steel-2;
+  }
+  table.data td {
+    @apply border-b border-line px-4 py-3 align-middle;
+  }
+  table.data tr:last-child td {
+    @apply border-b-0;
   }
   .field[aria-invalid="true"] {
     @apply border-signal;

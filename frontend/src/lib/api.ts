@@ -1,8 +1,8 @@
 /**
- * Fetch wrapper for the shop API.
+ * Fetch wrapper for the store API.
  * - Same-origin requests, so the HttpOnly session cookie rides along automatically.
  * - Echoes the readable CSRF cookie in X-CSRF-Token on every state-changing request.
- * - Turns the API's error shape into an ApiError with a message written for the mechanic.
+ * - Turns the API's error shape into an ApiError with a message written for the person reading it.
  */
 
 export type FieldError = { field: string; message: string };
@@ -57,7 +57,7 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError(0, "network", "Can't reach the shop server. Check your connection and try again.");
+    throw new ApiError(0, "network", "Can't reach the store. Check your connection and try again.");
   }
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => null);

@@ -2,7 +2,7 @@
 
 Revision ID: 0001
 Revises:
-Create Date: 2027-01-01 04:19:04.180082
+Create Date: 2027-01-01 04:35:06.486059
 """
 
 from collections.abc import Sequence
@@ -649,6 +649,7 @@ def upgrade() -> None:
         sa.Column("session_id", sa.String(length=200), nullable=False),
         sa.Column("payment_intent", sa.String(length=200), nullable=True),
         sa.Column("pay_url", sa.Text(), nullable=True),
+        sa.Column("return_url", sa.Text(), nullable=True),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("paid_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),
