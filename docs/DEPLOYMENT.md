@@ -11,14 +11,14 @@ The website, photos, API, database, queue, and email described in [ARCHITECTURE.
  GitHub Actions (nightly): database dump → S3 backups bucket
 ```
 
-Monthly cost for a small store: about $1 of AWS plus your domain, and Stripe's fee on each order. Details: README, What it costs.
+Monthly cost for a small store: about $6, mostly the database, plus your domain, and Stripe's fee on each order. Details: README, What it costs.
 
 ## Before you start
 
 | You need | Where | Notes |
 |---|---|---|
 | AWS account | aws.amazon.com | Turn on MFA for the root user. Use region **us-east-1** (N. Virginia) throughout. |
-| Neon account | neon.tech | Free plan. |
+| Neon account | neon.tech | The free plan is fine for setup. Move to Launch before the first real order; the free plan pauses when its monthly allowance runs out. |
 | A domain | Any registrar, or Route 53 | Optional for the first deploy; the site works on a CloudFront address until you have one. |
 | Stripe account | stripe.com | Optional at first. Business verification can take a few days, so start it early. |
 | Shippo account | goshippo.com | Optional. Lets staff compare rates and buy labels in the dashboard. |
@@ -200,6 +200,7 @@ Turn on the nightly backup: [BACKUPS.md → Turning on nightly backups](BACKUPS.
 - [ ] Order another and cancel it from the order page. The stock count is back where it was.
 - [ ] Switch Stripe to live keys and live webhook.
 - [ ] A nightly backup has run.
+- [ ] Neon is on the Launch plan.
 - [ ] Everything in [SECURITY.md → Owner checklist](SECURITY.md#owner-checklist).
 
 ---

@@ -1,6 +1,6 @@
 # Shop
 
-An online auto parts store that runs itself cheaply: customers search by vehicle or part number, pay by card, and track their order. Staff pack, ship, count stock, and read reports in a dashboard. It is serverless from end to end and costs about a dollar a month before sales.
+An online auto parts store that runs itself cheaply: customers search by vehicle or part number, pay by card, and track their order. Staff pack, ship, count stock, and read reports in a dashboard. It is serverless from end to end and costs about $6 a month to run a small store.
 
 > **Placeholder details.** The demo data uses a made-up store, "Ironside Auto Parts". Put your own name, address, tax, and shipping prices in **Store settings** before you open.
 
@@ -89,22 +89,20 @@ infra/          AWS templates, backup and restore scripts
 
 ## What it costs
 
-For a small store: a few hundred orders and some tens of thousands of page views a month. Check current prices before you launch.
+For about 30 orders and 2,000 visits a month, at US East prices read on January 1, 2027.
 
 | | Per month |
 |---|---|
-| Lambda, CloudFront, SQS, schedules, alarms | $0, within the always-free amounts |
-| Neon Postgres, free plan | $0 |
-| S3 for photos, website, and backups | $0.10 to $0.50 |
-| Container images | $0.10 to $0.25 |
-| Email through Amazon SES | $0.10 per 1,000 |
+| Lambda, CloudFront, SQS, schedules | $0, within the free amounts |
+| Neon Postgres, Launch plan | about $6 (estimate) |
+| S3 and container images | under $1 |
+| Email through Amazon SES | under $1 |
 | DNS in Route 53 (optional) | $0.50 |
-| **Total** | **about $1** |
-| Domain | $12 to $15 a year |
+| **Total** | **about $6** |
 | Stripe | 2.9% + 30¢ per order |
-| Shippo | the label, plus Shippo's fee on some plans |
+| Shippo | 30 labels free, then 7¢ each, plus postage |
 
-The first bill to grow is usually the database, once the store outgrows Neon's free plan.
+Neon's free plan is fine while you set up. Move to the paid plan before the first real order: the free plan pauses the database when its monthly allowance runs out, and that takes the store offline.
 
 ## Limits worth knowing
 
